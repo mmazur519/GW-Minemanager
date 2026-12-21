@@ -3875,7 +3875,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   #slice-panel.open { display: flex; }
   .slice-hdr { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; flex-shrink: 0; }
-  #slice-scale {
+  #slice-scale, #slice-ymode {
     background: var(--bg); color: var(--text); border: 1px solid var(--border);
     border-radius: 5px; padding: 3px 6px; font-size: 11px;
   }
@@ -4136,6 +4136,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <input type="number" id="plan-angle" min="-180" max="180" step="1" value="0" oninput="applyPlanInputs()" />
           <button onclick="setPlanAngleDeg(0)" title="Reset angle to 0°">0°</button>
         </div>
+      </div>
+      <div class="soil-box" id="plan-slice-box">
+        <div class="section-subhdr" style="display:flex;justify-content:space-between;align-items:center">
+          <span>Cross-Section Sweep</span>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-weight:500;text-transform:none;letter-spacing:0;cursor:pointer;color:var(--text)">
+            <input type="checkbox" id="plan-slice-enable" onchange="onPlanSliceToggle()" disabled /> Live Slice
+          </label>
+        </div>
+        <div class="soil-edit-row" style="grid-template-columns:46px 1fr">
+          <span style="color:var(--muted)">Axis</span>
+          <select id="plan-slice-axis" onchange="onPlanSliceControlChange()" disabled>
+            <option value="u" id="plan-slice-opt-u">West → East (sweep N–S)</option>
+            <option value="v" id="plan-slice-opt-v">North → South (sweep W–E)</option>
+          </select>
+        </div>
+        <div class="soil-edit-row" style="grid-template-columns:46px 1fr 34px;align-items:center">
+          <span style="color:var(--muted)">Sweep</span>
+          <input type="range" id="plan-slice-pos" min="0" max="100" step="1" value="50" oninput="onPlanSliceControlChange(true)" disabled />
+          <span class="unit" id="plan-slice-pos-lbl" style="text-align:right">50%</span>
+        </div>
+        <div id="plan-slice-meta" style="font-size:10px;color:var(--muted)">Place a dig area to sweep a cross-section.</div>
       </div>
       <div class="soil-box">
         <div class="section-subhdr">Terrain &amp; Soil</div>
@@ -4747,6 +4768,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div><strong style="color:var(--accent)">Cross-Section Profile</strong> <span id="slice-info" style="color:var(--muted);margin-left:8px"></span></div>
       <div style="display:flex;gap:8px;align-items:center">
         <span id="slice-hover" style="font-size:11px;color:var(--text);font-variant-numeric:tabular-nums"></span>
+        <select id="slice-ymode" onchange="drawSliceChart(-1)" title="Vertical axis mode">
+          <option value="elev" selected>Elevation (m)</option>
+          <option value="depth">Depth Below Surface (m)</option>
+        </select>
         <select id="slice-scale" onchange="drawSliceChart(-1)" title="Horizontal profile scale">
           <option value="0" selected>Fit</option>
           <option value="4">4 px/m</option>
@@ -4824,7 +4849,7 @@ let mapCanvas, ctx;
 let camX = W / 2, camY = W / 2, zoom = 1;
 let mode = "inspect";
 let isDragging = false, dragStart = null, didDrag = false, dragButton = 0;
-let pin = null, sliceA = null, sliceB = null, sliceSamples = [], sliceWaypoints = [];
+let pin = null, sliceA = null, sliceB = null, sliceSamples = [], sliceWaypoints = [], sliceSource = null;
 let planA = null, planBox = null, planDrag = null, exportedPoles = [], lastPlanWetCells = 0, lastPlanTailingsCells = 0, lastPlanTailingsM3 = 0, lastPlanMinH = null, lastPlanMaxH = null;
 let planShapeMode = "poly_straight"; // "poly_straight" | "poly_smooth" | "box"
 let planPoints = [], planPointDragIdx = null;
@@ -5010,9 +5035,15 @@ function cellInfo(gx, gz) {
   const fl = flagsArr[i];
   const mat = matArr ? matArr[i] : 255;
   const tail = tailD ? tailD[i] / 100 : 0;
-  const digDepth = g > 0 && thk > 0 ? Math.max(0, ch - st) : null;
+  const hasSeam = g > 0 && thk > 0.02;
+  const remTop = hasSeam ? Math.min(ch, st) : null;
+  const remBot = hasSeam ? (st - thk) : null;
+  const remThk = hasSeam ? Math.max(0, remTop - remBot) : 0;
+  const seamDugOut = hasSeam && remThk <= 0.005;
+  const digDepth = hasSeam && !seamDugOut ? Math.max(0, ch - st) : null;
+  const botDepth = hasSeam && !seamDugOut ? Math.max(0, ch - remBot) : null;
   const [wx, wz] = gridToWorld(ix, iz);
-  return { ix, iz, wx, wz, ch, bh, delta: ch - bh, st, thk, wd, g, fl, digDepth, mat, tail };
+  return { ix, iz, wx, wz, ch, bh, delta: ch - bh, st, thk, remThk, seamDugOut, wd, g, fl, digDepth, botDepth, mat, tail };
 }
 
 function initMaterialFilterUI() {
@@ -5313,6 +5344,8 @@ function getUiPrefValueIds() {
     "wp-pad-blend", "wp-pad-height-mode", "wp-pad-custom-y", "wp-pad-material",
     "wp-hopper-drop", "wp-pit-layout", "wp-pit-depth", "wp-pit-width", "wp-pit-length",
     "wp-drain-material", "wp-drain-dir", "wp-drain-length", "wp-drain-slope", "wp-drain-outfall-size",
+    "plan-slice-axis",
+    "slice-ymode",
     "slice-scale"
   ];
 }
@@ -5483,6 +5516,7 @@ function bindUiPrefsListeners() {
   const ignoredIds = new Set([
     "plan-cx", "plan-cz", "plan-w", "plan-h",
     "plan-angle", "plan-angle-slider",
+    "plan-slice-pos", "plan-slice-enable",
     "jump-x", "jump-z", "slot-select"
   ]);
   const handleSidebarPrefEvent = e => {
@@ -5497,6 +5531,10 @@ function bindUiPrefsListeners() {
   if (sidebar) {
     sidebar.addEventListener("change", handleSidebarPrefEvent);
     sidebar.addEventListener("input", handleSidebarPrefEvent);
+  }
+  const sliceYMode = document.getElementById("slice-ymode");
+  if (sliceYMode) {
+    sliceYMode.addEventListener("change", saveUiPrefs);
   }
   const sliceScale = document.getElementById("slice-scale");
   if (sliceScale) {
@@ -9569,8 +9607,9 @@ function inspectPoint(gx, gz) {
     ["Cut / Fill Delta", `<span style="color:${deltaColor}">${deltaStr}</span>`],
     ["Material Type", escHtml(formatMaterialName(info.mat))],
     ["Gold Grade", info.g > 0 ? `Grade ${info.g}` : "None"],
-    ["Live Dig Depth", info.digDepth !== null ? `${info.digDepth.toFixed(2)} m` : "—"],
-    ["Seam Thickness", info.thk > 0 ? `${info.thk.toFixed(2)} m` : "—"],
+    ["Live Dig Depth", info.digDepth !== null ? `${info.digDepth.toFixed(2)} m` : (info.seamDugOut ? "Dug out" : "—")],
+    ["Seam Thickness", info.remThk > 0.005 ? `${info.remThk.toFixed(2)} m` : (info.seamDugOut ? "0.00 m (dug out)" : "—")],
+    ["Bottom of Gold", info.botDepth !== null ? `${info.botDepth.toFixed(2)} m` : "—"],
     ["Water Depth", info.wd > 0.01 ? `${info.wd.toFixed(2)} m` : "Dry"],
     ["Washed Tailings", info.tail > 0.01 ? `${info.tail.toFixed(2)} m` : "None"],
     ["Stockpile / Worked", (info.fl & 4) && (info.fl & 2) ? "Tailings + Stockpile" : ((info.fl & 4) ? "Washed Tailings" : ((info.fl & 2) ? "Stockpiled Paydirt" : ((info.fl & 1) ? "Machine-worked" : "Untouched")))]
@@ -9704,6 +9743,9 @@ function inspectPoint(gx, gz) {
 
 function plotSlice() {
   if (!sliceA || !sliceB) return;
+  const planSliceChk = document.getElementById("plan-slice-enable");
+  if (planSliceChk) planSliceChk.checked = false;
+  sliceSource = "manual";
   const dist = Math.hypot(sliceB[0] - sliceA[0], sliceB[1] - sliceA[1]);
   const steps = Math.max(2, Math.round(dist));
   sliceSamples = [];
@@ -9725,6 +9767,184 @@ function plotSlice() {
   drawSliceChart(-1);
 }
 
+function computePlanSliceEndpoints(reg, axis, frac) {
+  const f = Math.max(0.01, Math.min(0.99, frac));
+  const clampPt = ([gx, gz]) => [Math.max(0, Math.min(W - 1, gx)), Math.max(0, Math.min(W - 1, gz))];
+  if (reg.kind === "box") {
+    const b = reg.box;
+    const t = (f - 0.5) * 2;
+    const c = Math.cos(b.angle), s = Math.sin(b.angle);
+    const bcx = b.cx, bcz = b.cz, hw = b.hw + 1e-6, hh = b.hh + 1e-6;
+    const insideFn = (x, z) => {
+      const dx = x - bcx, dz = z - bcz;
+      return Math.abs(dx * c + dz * s) <= hw && Math.abs(-dx * s + dz * c) <= hh;
+    };
+    if (axis === "u") {
+      return {
+        A: clampPt(planLocalToGrid(-b.hw, t * b.hh, b)),
+        B: clampPt(planLocalToGrid(b.hw, t * b.hh, b)),
+        sweepM: frac * b.hh * 2 * CELL,
+        totalSweepM: b.hh * 2 * CELL,
+        insideFn,
+      };
+    }
+    return {
+      A: clampPt(planLocalToGrid(t * b.hw, -b.hh, b)),
+      B: clampPt(planLocalToGrid(t * b.hw, b.hh, b)),
+      sweepM: frac * b.hw * 2 * CELL,
+      totalSweepM: b.hw * 2 * CELL,
+      insideFn,
+    };
+  }
+  const poly = reg.polygon;
+  const bb = polygonBBox(poly);
+  const insideFn = (x, z) => pointInPolygonGrid(x, z, poly);
+  const n = poly.length;
+  if (axis === "u") {
+    const zLine = bb.minZ + f * (bb.maxZ - bb.minZ);
+    const xs = [];
+    for (let i = 0; i < n; i++) {
+      const pA = poly[i], pB = poly[(i + 1) % n];
+      const dz = pB[1] - pA[1];
+      if (Math.abs(dz) < 1e-9) continue;
+      if ((pA[1] <= zLine && pB[1] > zLine) || (pB[1] <= zLine && pA[1] > zLine)) {
+        const u = (zLine - pA[1]) / dz;
+        xs.push(pA[0] + u * (pB[0] - pA[0]));
+      }
+    }
+    let xMin = bb.minX, xMax = bb.maxX;
+    if (xs.length >= 2) {
+      xMin = Math.min(...xs);
+      xMax = Math.max(...xs);
+    }
+    return {
+      A: clampPt([xMin, zLine]),
+      B: clampPt([xMax, zLine]),
+      sweepM: frac * (bb.maxZ - bb.minZ) * CELL,
+      totalSweepM: (bb.maxZ - bb.minZ) * CELL,
+      insideFn,
+    };
+  }
+  const xLine = bb.minX + f * (bb.maxX - bb.minX);
+  const zs = [];
+  for (let i = 0; i < n; i++) {
+    const pA = poly[i], pB = poly[(i + 1) % n];
+    const dx = pB[0] - pA[0];
+    if (Math.abs(dx) < 1e-9) continue;
+    if ((pA[0] <= xLine && pB[0] > xLine) || (pB[0] <= xLine && pA[0] > xLine)) {
+      const u = (xLine - pA[0]) / dx;
+      zs.push(pA[1] + u * (pB[1] - pA[1]));
+    }
+  }
+  let zMin = bb.minZ, zMax = bb.maxZ;
+  if (zs.length >= 2) {
+    zMin = Math.min(...zs);
+    zMax = Math.max(...zs);
+  }
+  return {
+    A: clampPt([xLine, zMin]),
+    B: clampPt([xLine, zMax]),
+    sweepM: frac * (bb.maxX - bb.minX) * CELL,
+    totalSweepM: (bb.maxX - bb.minX) * CELL,
+    insideFn,
+  };
+}
+
+function summarizeSliceGoldDepth(samples) {
+  let minTop = Infinity, maxTop = -Infinity, maxBot = -Infinity, count = 0;
+  for (const s of samples) {
+    if (s.inPlan === false) continue;
+    if (s.digDepth !== null && Number.isFinite(s.digDepth)) {
+      count++;
+      if (s.digDepth < minTop) minTop = s.digDepth;
+      if (s.digDepth > maxTop) maxTop = s.digDepth;
+      if (s.botDepth !== null && Number.isFinite(s.botDepth) && s.botDepth > maxBot) {
+        maxBot = s.botDepth;
+      }
+    }
+  }
+  return count > 0 ? { count, minTop, maxTop, maxBot } : null;
+}
+
+function plotPlanSlice() {
+  const enableEl = document.getElementById("plan-slice-enable");
+  const axisEl = document.getElementById("plan-slice-axis");
+  const posEl = document.getElementById("plan-slice-pos");
+  const posLbl = document.getElementById("plan-slice-pos-lbl");
+  const metaEl = document.getElementById("plan-slice-meta");
+  const reg = getActivePlanRegion();
+  const posPct = posEl ? (parseFloat(posEl.value) || 0) : 50;
+  if (posLbl) posLbl.textContent = `${Math.round(posPct)}%`;
+  if (!reg) {
+    if (enableEl) { enableEl.checked = false; enableEl.disabled = true; }
+    if (axisEl) axisEl.disabled = true;
+    if (posEl) posEl.disabled = true;
+    if (metaEl) metaEl.textContent = "Place a dig area to sweep a cross-section.";
+    if (sliceSource === "plan") clearSlice();
+    return;
+  }
+  if (enableEl) enableEl.disabled = false;
+  if (axisEl) axisEl.disabled = false;
+  if (posEl) posEl.disabled = false;
+  if (!enableEl || !enableEl.checked) {
+    if (metaEl) metaEl.textContent = "Check Live Slice or drag slider to plot depth across area.";
+    if (sliceSource === "plan") clearSlice();
+    return;
+  }
+  const axis = axisEl ? axisEl.value : "u";
+  const ep = computePlanSliceEndpoints(reg, axis, posPct / 100);
+  const dist = Math.hypot(ep.B[0] - ep.A[0], ep.B[1] - ep.A[1]);
+  if (dist < 0.5) {
+    if (metaEl) metaEl.textContent = `Pos ${ep.sweepM.toFixed(1)}/${ep.totalSweepM.toFixed(1)} m · Slice line too short.`;
+    return;
+  }
+  sliceA = ep.A;
+  sliceB = ep.B;
+  sliceSource = "plan";
+  sliceWaypoints = [];
+  const steps = Math.max(2, Math.round(dist));
+  sliceSamples = [];
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const gx = sliceA[0] + (sliceB[0] - sliceA[0]) * t;
+    const gz = sliceA[1] + (sliceB[1] - sliceA[1]) * t;
+    const info = cellInfo(gx, gz);
+    info.dist = t * dist * CELL;
+    info.inPlan = ep.insideFn(gx, gz);
+    sliceSamples.push(info);
+  }
+  const goldSum = summarizeSliceGoldDepth(sliceSamples);
+  if (metaEl) {
+    metaEl.textContent = goldSum
+      ? `Pos ${ep.sweepM.toFixed(1)}/${ep.totalSweepM.toFixed(1)} m · Top ${goldSum.minTop.toFixed(1)}–${goldSum.maxTop.toFixed(1)} m · Bot max ${goldSum.maxBot.toFixed(1)} m`
+      : `Pos ${ep.sweepM.toFixed(1)}/${ep.totalSweepM.toFixed(1)} m · No remaining gold on line`;
+  }
+  const panel = document.getElementById("slice-panel");
+  if (panel) panel.classList.add("open");
+  const infoEl = document.getElementById("slice-info");
+  if (infoEl) {
+    infoEl.textContent =
+      `Plan Dig Slice (${Math.round(posPct)}%) · (${sliceSamples[0].wx.toFixed(0)}, ${sliceSamples[0].wz.toFixed(0)}) → (${sliceSamples[steps].wx.toFixed(0)}, ${sliceSamples[steps].wz.toFixed(0)}) · ${(dist * CELL).toFixed(1)} m`;
+  }
+  const wrap = document.getElementById("slice-wrap");
+  if (wrap) wrap.scrollLeft = 0;
+  resizeCanvas();
+  drawSliceChart(-1);
+  drawOverlay();
+}
+
+function onPlanSliceToggle() {
+  plotPlanSlice();
+}
+
+function onPlanSliceControlChange(autoEnable = false) {
+  if (autoEnable && getActivePlanRegion()) {
+    const enableEl = document.getElementById("plan-slice-enable");
+    if (enableEl && !enableEl.checked) enableEl.checked = true;
+  }
+  plotPlanSlice();
+}
+
 function drawSliceChart(hoverIdx) {
   const c = document.getElementById("slice-canvas");
   const wrap = document.getElementById("slice-wrap");
@@ -9732,6 +9952,7 @@ function drawSliceChart(hoverIdx) {
   const wrapW = Math.max(200, wrap.clientWidth);
   const wrapH = Math.max(100, wrap.clientHeight);
   const L = 44, R = 14, T = 14, B = 24;
+  const depthMode = (document.getElementById("slice-ymode")?.value || "elev") === "depth";
   const scaleEl = document.getElementById("slice-scale");
   const pxPerM = scaleEl ? parseFloat(scaleEl.value) : 0;
   const totalDist = sliceSamples[sliceSamples.length - 1].dist || 1;
@@ -9741,105 +9962,240 @@ function drawSliceChart(hoverIdx) {
   c.style.width = targetW + "px";
   const g = c.getContext("2d");
 
-  let minY = Infinity, maxY = -Infinity;
-  for (const s of sliceSamples) {
-    minY = Math.min(minY, s.ch, s.bh, s.thk > 0 ? s.st - s.thk : s.ch);
-    maxY = Math.max(maxY, s.ch + s.wd, s.bh);
-    if (s.plannedH != null && Number.isFinite(s.plannedH)) {
-      minY = Math.min(minY, s.plannedH);
-      maxY = Math.max(maxY, s.plannedH);
-    }
-  }
-  const padY = Math.max(1.5, (maxY - minY) * 0.15);
-  minY -= padY; maxY += padY;
-
   const pw = c.width - L - R, ph = c.height - T - B;
-  const xOf = idx => L + (idx / (sliceSamples.length - 1)) * pw;
-  const yOf = val => T + (1 - (val - minY) / (maxY - minY)) * ph;
+  const xOf = idx => L + (idx / Math.max(1, sliceSamples.length - 1)) * pw;
+  const barW = Math.max(1.5, pw / sliceSamples.length + 0.5);
 
   g.fillStyle = "#0f1318"; g.fillRect(0, 0, c.width, c.height);
 
-  // Horizontal elevation gridlines
-  g.strokeStyle = "rgba(255,255,255,0.08)"; g.fillStyle = "#8b98a8"; g.font = "10px monospace";
-  for (let k = 0; k <= 4; k++) {
-    const val = minY + (k / 4) * (maxY - minY);
-    const py = yOf(val);
-    g.beginPath(); g.moveTo(L, py); g.lineTo(c.width - R, py); g.stroke();
-    g.fillText(val.toFixed(1) + "m", 4, py + 3);
-  }
-
-  // Vertical distance ticks along X axis
-  const candidates = [1, 2, 5, 10, 20, 25, 50, 100, 200];
-  let tickStep = Math.max(1, Math.ceil(totalDist / 6));
-  for (const cand of candidates) {
-    if ((cand / totalDist) * pw >= 65) { tickStep = cand; break; }
-  }
-  for (let d = 0; d <= totalDist + 1e-6; d += tickStep) {
-    const px = L + Math.min(1, d / totalDist) * pw;
-    g.beginPath(); g.moveTo(px, T); g.lineTo(px, c.height - B); g.stroke();
-    g.textAlign = px > c.width - 24 ? "right" : "center";
-    g.fillText(`${Math.round(d)}m`, px, c.height - 6);
-  }
-  g.textAlign = "left";
-
-  // Earth fill under current terrain
-  g.beginPath();
-  g.moveTo(xOf(0), yOf(minY));
-  sliceSamples.forEach((s, idx) => g.lineTo(xOf(idx), yOf(s.ch)));
-  g.lineTo(xOf(sliceSamples.length - 1), yOf(minY));
-  g.closePath();
-  g.fillStyle = "rgba(110, 120, 134, 0.35)";
-  g.fill();
-
-  // Gold seam vertical bars
-  const barW = Math.max(1.5, pw / sliceSamples.length + 0.5);
-  sliceSamples.forEach((s, idx) => {
-    if (s.g > 0 && s.thk > 0.02) {
-      const col = GRADE_COLORS[s.g];
-      const topY = Math.min(s.ch, s.st);
-      const botY = s.st - s.thk;
-      if (topY > botY) {
-        g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`;
-        g.fillRect(xOf(idx) - barW / 2, yOf(topY), barW, Math.max(2, yOf(botY) - yOf(topY)));
+  let yOf;
+  if (depthMode) {
+    let minD = 0, maxD = 2.0;
+    for (const s of sliceSamples) {
+      const startD = s.ch - s.bh;
+      if (startD < minD) minD = startD;
+      if (startD > maxD) maxD = startD;
+      if (s.wd > 0.05 && -s.wd < minD) minD = -s.wd;
+      if (s.g > 0 && s.remThk > 0.005) {
+        const seamBotD = s.ch - (s.st - s.thk);
+        if (seamBotD > maxD) maxD = seamBotD;
       }
-    }
-    if (s.wd > 0.05) {
-      g.fillStyle = "rgba(18, 92, 235, 0.65)";
-      g.fillRect(xOf(idx) - barW / 2, yOf(s.ch + s.wd), barW, Math.max(1.5, yOf(s.ch) - yOf(s.ch + s.wd)));
-    }
-  });
-
-  // Starting terrain dashed line
-  g.strokeStyle = "rgba(255,255,255,0.55)";
-  g.lineWidth = 1.5;
-  g.setLineDash([5, 4]);
-  g.beginPath();
-  sliceSamples.forEach((s, idx) => idx === 0 ? g.moveTo(xOf(idx), yOf(s.bh)) : g.lineTo(xOf(idx), yOf(s.bh)));
-  g.stroke();
-  g.setLineDash([]);
-
-  // Current dug surface line
-  g.strokeStyle = "#ffea00";
-  g.lineWidth = 2;
-  g.beginPath();
-  sliceSamples.forEach((s, idx) => idx === 0 ? g.moveTo(xOf(idx), yOf(s.ch)) : g.lineTo(xOf(idx), yOf(s.ch)));
-  g.stroke();
-
-  // Planned road profile dashed line (if active)
-  if (sliceSamples.some(s => s.plannedH != null && Number.isFinite(s.plannedH))) {
-    g.strokeStyle = "#56b4e9";
-    g.lineWidth = 2.2;
-    g.setLineDash([6, 4]);
-    g.beginPath();
-    let started = false;
-    sliceSamples.forEach((s, idx) => {
       if (s.plannedH != null && Number.isFinite(s.plannedH)) {
-        if (!started) { g.moveTo(xOf(idx), yOf(s.plannedH)); started = true; }
-        else g.lineTo(xOf(idx), yOf(s.plannedH));
+        const planD = s.ch - s.plannedH;
+        if (planD < minD) minD = planD;
+        if (planD > maxD) maxD = planD;
       }
+    }
+    const span0 = Math.max(0.5, maxD - minD);
+    minD -= (minD < -0.05 ? Math.max(0.5, span0 * 0.12) : Math.max(0.4, maxD * 0.08));
+    maxD += Math.max(0.8, span0 * 0.12);
+    yOf = val => T + ((val - minD) / (maxD - minD)) * ph;
+
+    // Horizontal depth gridlines anchored at 0m (current ground surface)
+    const dSpan = maxD - minD;
+    const niceSteps = [0.5, 1, 2, 5, 10, 20];
+    let stepD = 20;
+    for (const ns of niceSteps) {
+      if (dSpan / ns <= 6) { stepD = ns; break; }
+    }
+    const dec = stepD < 1 ? 1 : 0;
+    g.font = "10px monospace";
+    const firstTick = Math.ceil(minD / stepD) * stepD;
+    for (let d = firstTick; d <= maxD + 1e-6; d += stepD) {
+      const dv = Math.abs(d) < 1e-6 ? 0 : d;
+      const py = yOf(dv);
+      if (py < T - 1 || py > c.height - B + 1) continue;
+      g.strokeStyle = dv === 0 ? "rgba(255,234,0,0.25)" : "rgba(255,255,255,0.08)";
+      g.fillStyle = dv === 0 ? "#ffea00" : "#8b98a8";
+      g.beginPath(); g.moveTo(L, py); g.lineTo(c.width - R, py); g.stroke();
+      const lbl = dv === 0 ? "0m" : (dv > 0 ? `${dv.toFixed(dec)}m` : `+${Math.abs(dv).toFixed(dec)}m`);
+      g.fillText(lbl, 4, py + 3);
+    }
+
+    // Vertical distance ticks along X axis
+    g.strokeStyle = "rgba(255,255,255,0.08)"; g.fillStyle = "#8b98a8"; g.font = "10px monospace";
+    const candidates = [1, 2, 5, 10, 20, 25, 50, 100, 200];
+    let tickStep = Math.max(1, Math.ceil(totalDist / 6));
+    for (const cand of candidates) {
+      if ((cand / totalDist) * pw >= 65) { tickStep = cand; break; }
+    }
+    for (let d = 0; d <= totalDist + 1e-6; d += tickStep) {
+      const px = L + Math.min(1, d / totalDist) * pw;
+      g.beginPath(); g.moveTo(px, T); g.lineTo(px, c.height - B); g.stroke();
+      g.textAlign = px > c.width - 24 ? "right" : "center";
+      g.fillText(`${Math.round(d)}m`, px, c.height - 6);
+    }
+    g.textAlign = "left";
+
+    // Earth fill below current ground surface (0m)
+    const y0 = yOf(0);
+    g.fillStyle = "rgba(110, 120, 134, 0.35)";
+    g.fillRect(L, y0, pw, Math.max(0, yOf(maxD) - y0));
+
+    // Gold seam & water vertical bars in depth-below-surface coordinates
+    sliceSamples.forEach((s, idx) => {
+      if (s.g > 0 && s.remThk > 0.005) {
+        const col = GRADE_COLORS[s.g];
+        const topD = Math.max(0, s.ch - s.st);
+        const botD = Math.max(topD, s.ch - (s.st - s.thk));
+        g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`;
+        g.fillRect(xOf(idx) - barW / 2, yOf(topD), barW, Math.max(2, yOf(botD) - yOf(topD)));
+      }
+      if (s.wd > 0.05) {
+        g.fillStyle = "rgba(18, 92, 235, 0.65)";
+        const yTop = yOf(-s.wd);
+        g.fillRect(xOf(idx) - barW / 2, yTop, barW, Math.max(1.5, y0 - yTop));
+      }
+    });
+
+    // Subtle dim overlay for segments outside concave plan polygon
+    g.fillStyle = "rgba(10, 14, 20, 0.45)";
+    sliceSamples.forEach((s, idx) => {
+      if (s.inPlan === false) {
+        g.fillRect(xOf(idx) - barW / 2, T, barW, ph);
+      }
+    });
+
+    // Starting terrain dashed line relative to current surface
+    g.strokeStyle = "rgba(255,255,255,0.55)";
+    g.lineWidth = 1.5;
+    g.setLineDash([5, 4]);
+    g.beginPath();
+    sliceSamples.forEach((s, idx) => {
+      const py = yOf(s.ch - s.bh);
+      idx === 0 ? g.moveTo(xOf(idx), py) : g.lineTo(xOf(idx), py);
     });
     g.stroke();
     g.setLineDash([]);
+
+    // Current dug surface line (flat 0m reference)
+    g.strokeStyle = "#ffea00";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(L, y0);
+    g.lineTo(c.width - R, y0);
+    g.stroke();
+
+    // Planned road profile dashed line (if active)
+    if (sliceSamples.some(s => s.plannedH != null && Number.isFinite(s.plannedH))) {
+      g.strokeStyle = "#56b4e9";
+      g.lineWidth = 2.2;
+      g.setLineDash([6, 4]);
+      g.beginPath();
+      let started = false;
+      sliceSamples.forEach((s, idx) => {
+        if (s.plannedH != null && Number.isFinite(s.plannedH)) {
+          const py = yOf(s.ch - s.plannedH);
+          if (!started) { g.moveTo(xOf(idx), py); started = true; }
+          else g.lineTo(xOf(idx), py);
+        }
+      });
+      g.stroke();
+      g.setLineDash([]);
+    }
+  } else {
+    let minY = Infinity, maxY = -Infinity;
+    for (const s of sliceSamples) {
+      minY = Math.min(minY, s.ch, s.bh, s.thk > 0 ? s.st - s.thk : s.ch);
+      maxY = Math.max(maxY, s.ch + s.wd, s.bh);
+      if (s.plannedH != null && Number.isFinite(s.plannedH)) {
+        minY = Math.min(minY, s.plannedH);
+        maxY = Math.max(maxY, s.plannedH);
+      }
+    }
+    const padY = Math.max(1.5, (maxY - minY) * 0.15);
+    minY -= padY; maxY += padY;
+    yOf = val => T + (1 - (val - minY) / (maxY - minY)) * ph;
+
+    // Horizontal elevation gridlines
+    g.strokeStyle = "rgba(255,255,255,0.08)"; g.fillStyle = "#8b98a8"; g.font = "10px monospace";
+    for (let k = 0; k <= 4; k++) {
+      const val = minY + (k / 4) * (maxY - minY);
+      const py = yOf(val);
+      g.beginPath(); g.moveTo(L, py); g.lineTo(c.width - R, py); g.stroke();
+      g.fillText(val.toFixed(1) + "m", 4, py + 3);
+    }
+
+    // Vertical distance ticks along X axis
+    const candidates = [1, 2, 5, 10, 20, 25, 50, 100, 200];
+    let tickStep = Math.max(1, Math.ceil(totalDist / 6));
+    for (const cand of candidates) {
+      if ((cand / totalDist) * pw >= 65) { tickStep = cand; break; }
+    }
+    for (let d = 0; d <= totalDist + 1e-6; d += tickStep) {
+      const px = L + Math.min(1, d / totalDist) * pw;
+      g.beginPath(); g.moveTo(px, T); g.lineTo(px, c.height - B); g.stroke();
+      g.textAlign = px > c.width - 24 ? "right" : "center";
+      g.fillText(`${Math.round(d)}m`, px, c.height - 6);
+    }
+    g.textAlign = "left";
+
+    // Earth fill under current terrain
+    g.beginPath();
+    g.moveTo(xOf(0), yOf(minY));
+    sliceSamples.forEach((s, idx) => g.lineTo(xOf(idx), yOf(s.ch)));
+    g.lineTo(xOf(sliceSamples.length - 1), yOf(minY));
+    g.closePath();
+    g.fillStyle = "rgba(110, 120, 134, 0.35)";
+    g.fill();
+
+    // Gold seam vertical bars
+    sliceSamples.forEach((s, idx) => {
+      if (s.g > 0 && s.thk > 0.02) {
+        const col = GRADE_COLORS[s.g];
+        const topY = Math.min(s.ch, s.st);
+        const botY = s.st - s.thk;
+        if (topY > botY) {
+          g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`;
+          g.fillRect(xOf(idx) - barW / 2, yOf(topY), barW, Math.max(2, yOf(botY) - yOf(topY)));
+        }
+      }
+      if (s.wd > 0.05) {
+        g.fillStyle = "rgba(18, 92, 235, 0.65)";
+        g.fillRect(xOf(idx) - barW / 2, yOf(s.ch + s.wd), barW, Math.max(1.5, yOf(s.ch) - yOf(s.ch + s.wd)));
+      }
+    });
+
+    // Subtle dim overlay for segments outside concave plan polygon
+    g.fillStyle = "rgba(10, 14, 20, 0.45)";
+    sliceSamples.forEach((s, idx) => {
+      if (s.inPlan === false) {
+        g.fillRect(xOf(idx) - barW / 2, T, barW, ph);
+      }
+    });
+
+    // Starting terrain dashed line
+    g.strokeStyle = "rgba(255,255,255,0.55)";
+    g.lineWidth = 1.5;
+    g.setLineDash([5, 4]);
+    g.beginPath();
+    sliceSamples.forEach((s, idx) => idx === 0 ? g.moveTo(xOf(idx), yOf(s.bh)) : g.lineTo(xOf(idx), yOf(s.bh)));
+    g.stroke();
+    g.setLineDash([]);
+
+    // Current dug surface line
+    g.strokeStyle = "#ffea00";
+    g.lineWidth = 2;
+    g.beginPath();
+    sliceSamples.forEach((s, idx) => idx === 0 ? g.moveTo(xOf(idx), yOf(s.ch)) : g.lineTo(xOf(idx), yOf(s.ch)));
+    g.stroke();
+
+    // Planned road profile dashed line (if active)
+    if (sliceSamples.some(s => s.plannedH != null && Number.isFinite(s.plannedH))) {
+      g.strokeStyle = "#56b4e9";
+      g.lineWidth = 2.2;
+      g.setLineDash([6, 4]);
+      g.beginPath();
+      let started = false;
+      sliceSamples.forEach((s, idx) => {
+        if (s.plannedH != null && Number.isFinite(s.plannedH)) {
+          if (!started) { g.moveTo(xOf(idx), yOf(s.plannedH)); started = true; }
+          else g.lineTo(xOf(idx), yOf(s.plannedH));
+        }
+      });
+      g.stroke();
+      g.setLineDash([]);
+    }
   }
 
   // Waypoint markers P1, P2, ... (for multi-waypoint road previews)
@@ -9864,6 +10220,7 @@ function drawSliceChart(hoverIdx) {
     g.restore();
   }
 
+  const hoverEl = document.getElementById("slice-hover");
   if (hoverIdx >= 0 && hoverIdx < sliceSamples.length) {
     const s = sliceSamples[hoverIdx];
     const hx = xOf(hoverIdx);
@@ -9873,13 +10230,32 @@ function drawSliceChart(hoverIdx) {
     const roadTxt = (s.plannedH != null && Number.isFinite(s.plannedH))
       ? ` · Road ${s.plannedH.toFixed(2)}m (${(s.plannedH - s.ch >= 0 ? "+" : "") + (s.plannedH - s.ch).toFixed(2)}m)`
       : "";
-    document.getElementById("slice-hover").textContent =
-      `@${s.dist.toFixed(0)}m (X ${s.wx.toFixed(0)}, Z ${s.wz.toFixed(0)}) · Elev ${s.ch.toFixed(2)}m (Δ ${(s.delta>=0?"+":"")+s.delta.toFixed(2)}m) · G${s.g} · Depth ${s.digDepth!==null?s.digDepth.toFixed(2)+"m":"—"}${roadTxt}`;
+    const goldTxt = s.digDepth !== null
+      ? `G${s.g} · Top ${s.digDepth.toFixed(2)}m · Thk ${s.remThk.toFixed(2)}m · Bot ${s.botDepth.toFixed(2)}m`
+      : (s.seamDugOut ? `G${s.g} · Dug out` : "No gold");
+    const outTxt = s.inPlan === false ? " · Outside area" : "";
+    if (hoverEl) {
+      hoverEl.textContent =
+        `@${s.dist.toFixed(0)}m (X ${s.wx.toFixed(0)}, Z ${s.wz.toFixed(0)}) · Elev ${s.ch.toFixed(2)}m (Δ ${(s.delta>=0?"+":"")+s.delta.toFixed(2)}m) · ${goldTxt}${outTxt}${roadTxt}`;
+    }
+  } else if (hoverEl) {
+    const goldSum = summarizeSliceGoldDepth(sliceSamples);
+    hoverEl.textContent = goldSum
+      ? `Gold Top ${goldSum.minTop.toFixed(1)}–${goldSum.maxTop.toFixed(1)}m · Bot max ${goldSum.maxBot.toFixed(1)}m (hover for detail)`
+      : "No remaining gold along slice";
   }
 }
 
 function clearSlice() {
-  sliceA = null; sliceB = null; sliceSamples = []; sliceWaypoints = [];
+  sliceA = null; sliceB = null; sliceSamples = []; sliceWaypoints = []; sliceSource = null;
+  const planSliceChk = document.getElementById("plan-slice-enable");
+  if (planSliceChk) planSliceChk.checked = false;
+  const metaEl = document.getElementById("plan-slice-meta");
+  if (metaEl && getActivePlanRegion()) {
+    metaEl.textContent = "Check Live Slice or drag slider to plot depth across area.";
+  }
+  const hoverEl = document.getElementById("slice-hover");
+  if (hoverEl) hoverEl.textContent = "";
   document.getElementById("slice-panel").classList.remove("open");
   resizeCanvas();
   drawOverlay();
@@ -10129,6 +10505,10 @@ function updatePlanShapeUi() {
   if (boxCtrl) boxCtrl.style.display = (isBox && planBox) ? "block" : "none";
   if (undoBtn) undoBtn.style.display = isBox ? "none" : "inline-block";
   if (convBtn) convBtn.style.display = (isBox && planBox) ? "inline-block" : "none";
+  const optU = document.getElementById("plan-slice-opt-u");
+  const optV = document.getElementById("plan-slice-opt-v");
+  if (optU) optU.textContent = isBox ? "Along Width (sweep Length)" : "West → East (sweep N–S)";
+  if (optV) optV.textContent = isBox ? "Along Length (sweep Width)" : "North → South (sweep W–E)";
   updateModeHint();
 }
 
@@ -10482,6 +10862,7 @@ function computePlan(skipInputSync = false) {
     updateSoilLevelInfo();
     updatePlanPreview();
     updateSoilApplyBtn();
+    plotPlanSlice();
     return;
   }
 
@@ -10533,6 +10914,7 @@ function computePlan(skipInputSync = false) {
   }
 
   let cellCount = 0, cutM3 = 0, fillM3 = 0, obM3 = 0, payM3 = 0, g8M3 = 0, wetCells = 0, waterM3 = 0, tailCells = 0, tailM3 = 0;
+  let goldCells = 0, minTopDepth = Infinity, maxTopDepth = -Infinity, sumTopDepth = 0, minBotDepth = Infinity, maxBotDepth = -Infinity, sumBotDepth = 0;
   let minH = Infinity, maxH = -Infinity;
 
   for (let z = z0; z <= z1; z++) {
@@ -10559,6 +10941,15 @@ function computePlan(skipInputSync = false) {
           obM3 += Math.max(0, ch - st) * CELL * CELL;
           payM3 += remThk * CELL * CELL;
           if (gr === 8) g8M3 += remThk * CELL * CELL;
+          const topD = Math.max(0, ch - st);
+          const botD = Math.max(topD, ch - remBot);
+          goldCells++;
+          if (topD < minTopDepth) minTopDepth = topD;
+          if (topD > maxTopDepth) maxTopDepth = topD;
+          sumTopDepth += topD;
+          if (botD < minBotDepth) minBotDepth = botD;
+          if (botD > maxBotDepth) maxBotDepth = botD;
+          sumBotDepth += botD;
         }
       }
     }
@@ -10578,6 +10969,8 @@ function computePlan(skipInputSync = false) {
     ["Remaining Overburden", `${Math.round(obM3).toLocaleString()} m³`],
     ["Remaining Paydirt", `${Math.round(payM3).toLocaleString()} m³`],
     ["Remaining Grade 8", `<span style="color:var(--accent)">${Math.round(g8M3).toLocaleString()} m³</span>`],
+    ["Depth to Gold", goldCells > 0 ? `${minTopDepth.toFixed(1)}–${maxTopDepth.toFixed(1)} m (avg ${(sumTopDepth / goldCells).toFixed(1)} m)` : "No gold"],
+    ["Bottom of Gold", goldCells > 0 ? `${minBotDepth.toFixed(1)}–${maxBotDepth.toFixed(1)} m (avg ${(sumBotDepth / goldCells).toFixed(1)} m)` : "No gold"],
     ["Water in Area", wetCells > 0 ? `${Math.round(waterM3).toLocaleString()} m³ (${wetCells} cells)` : "Dry"],
     ["Washed Tailings", tailCells > 0 ? `${Math.round(tailM3).toLocaleString()} m³ (${tailCells} cells)` : "None"]
   ];
@@ -10601,12 +10994,16 @@ function computePlan(skipInputSync = false) {
   updateSoilLevelInfo();
   if (reg.kind === "box") syncPlanInputs(skipInputSync);
   updatePlanPreview();
+  plotPlanSlice();
   scheduleBoxSoilStats();
 }
 
 function clearPlan() {
   planA = null; planBox = null; planDrag = null;
   planPoints = []; planPointDragIdx = null;
+  const planSliceChk = document.getElementById("plan-slice-enable");
+  if (planSliceChk) planSliceChk.checked = false;
+  if (sliceSource === "plan") clearSlice();
   lastPlanWetCells = 0; lastPlanTailingsCells = 0; lastPlanTailingsM3 = 0; lastPlanMinH = null; lastPlanMaxH = null;
   if (soilBoxTimer) { clearTimeout(soilBoxTimer); soilBoxTimer = null; }
   soilBoxReqId++;
@@ -12004,6 +12401,9 @@ function updateRoadPreview(syncInputs = true) {
   if (qBtn) qBtn.disabled = !mainOk;
 
   // Live cross-section chart preview for active branch
+  const planSliceChk = document.getElementById("plan-slice-enable");
+  if (planSliceChk) planSliceChk.checked = false;
+  sliceSource = "road";
   sliceSamples = samples;
   sliceWaypoints = cl.waypointS.map((d, idx) => ({
     dist: d,
@@ -12351,7 +12751,9 @@ async function loadGridPayload(meta, b64, preserveCamera) {
   exportedPoles = [];
   selectedEntity = null;
   pin = null;
-  sliceA = null; sliceB = null; sliceSamples = []; sliceWaypoints = [];
+  sliceA = null; sliceB = null; sliceSamples = []; sliceWaypoints = []; sliceSource = null;
+  const planSliceChk = document.getElementById("plan-slice-enable");
+  if (planSliceChk) planSliceChk.checked = false;
   document.getElementById("slice-panel").classList.remove("open");
   document.getElementById("inspector-body").innerHTML = `<span style="color:var(--muted)">Click anywhere on the map.</span>`;
   document.getElementById("spot-list").innerHTML = "";

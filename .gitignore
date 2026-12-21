@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+groundwork_live_map.html
+mine_manager.html
+mine_manager.config.json
+AGENTS.md
+.agents/
+*.tmp

@@ -1,0 +1,25 @@
+{
+  "_about": "Groundwork Mine Manager path and server configuration. Copy to mine_manager.config.json or run: python mine_manager.py --setup",
+  "_explanations": {
+    "saves_dir": "Folder containing Groundwork Simulator save slots (*.groundwork-simulator). Leave blank to auto-detect %APPDATA%\\groundwork-simulator\\groundwork-simulator\\data\\saves\\slots.",
+    "default_save": "Default save slot filename (e.g. slot-01.groundwork-simulator) or full path to open when no save argument is given. Leave blank to auto-pick slot-01 or the first slot-*.groundwork-simulator file.",
+    "baselines_dir": "Folder containing read-only v6 terrain baseline files (*.gwi / *.gwb). Leave blank to auto-detect the sibling 'baselines' folder next to 'slots'.",
+    "backup_script": "Optional path to an external PowerShell backup script to run before every save write (e.g. C:\\Backups\\backup-gw.ps1). Leave blank to skip; Mine Manager always creates timestamped backups inside <saves_dir>\\editor-backups\\ automatically.",
+    "backup_shell": "Optional shell executable used to run backup_script (e.g. powershell.exe or pwsh). Leave blank to auto-detect Windows PowerShell or pwsh on PATH.",
+    "export_slot": "Optional alternate save file path or slot filename to write edits into instead of overwriting the opened save in-place. Leave blank to overwrite the selected save in-place after backing it up.",
+    "output_html": "Optional output path for the generated standalone HTML map file. Leave blank to write mine_manager.html (when launched via mine_manager.py) or groundwork_live_map.html (when launched via groundwork_live_map.py).",
+    "host": "Network interface for the local web server. Keep 127.0.0.1 for local-only access on your PC.",
+    "port": "TCP port for the local web server (default 8765).",
+    "show_commit_ids": "Show Groundwork Simulator internal save commit numbers (e.g. 'commit #4243' and 'Commit Seq') in the UI and terminal logs. Defaults to false for cleaner public releases."
+  },
+  "saves_dir": "",
+  "default_save": "",
+  "baselines_dir": "",
+  "backup_script": "",
+  "backup_shell": "",
+  "export_slot": "",
+  "output_html": "",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "show_commit_ids": false
+}

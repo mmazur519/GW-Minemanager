@@ -9945,6 +9945,78 @@ function onPlanSliceControlChange(autoEnable = false) {
   plotPlanSlice();
 }
 
+function drawSliceGoldGradeLabels(g, goldBars, xOf, barW, L, R, T, B, cw, ch) {
+  if (!goldBars.length) return;
+  const runs = [];
+  for (const b of goldBars) {
+    const prevRun = runs.length ? runs[runs.length - 1] : null;
+    if (prevRun && prevRun.endIdx + 1 === b.idx && prevRun.g === b.g && Boolean(prevRun.inPlan) === Boolean(b.inPlan)) {
+      prevRun.endIdx = b.idx;
+      prevRun.bars.push(b);
+    } else {
+      runs.push({ startIdx: b.idx, endIdx: b.idx, g: b.g, inPlan: b.inPlan, bars: [b] });
+    }
+  }
+
+  g.save();
+  // Subtle vertical dividers where adjacent gold grades change
+  g.strokeStyle = "rgba(11, 14, 18, 0.35)";
+  g.lineWidth = 1;
+  for (let i = 1; i < runs.length; i++) {
+    const prevRun = runs[i - 1];
+    const run = runs[i];
+    if (prevRun.endIdx + 1 !== run.startIdx) continue;
+    const prevEnd = prevRun.bars[prevRun.bars.length - 1];
+    const runStart = run.bars[0];
+    const px = 0.5 * (xOf(prevRun.endIdx) + xOf(run.startIdx));
+    const yTop = Math.min(prevEnd.pyTop, runStart.pyTop);
+    const yBot = Math.max(prevEnd.pyBot, runStart.pyBot);
+    g.beginPath();
+    g.moveTo(px, yTop);
+    g.lineTo(px, yBot);
+    g.stroke();
+  }
+
+  g.font = "bold 10px sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  let lastLabelRight = L - 2;
+  for (const run of runs) {
+    const xLeft = xOf(run.startIdx) - barW / 2;
+    const xRight = xOf(run.endIdx) + barW / 2;
+    const runW = xRight - xLeft;
+    if (runW < 10) continue;
+    const count = runW >= 120 ? Math.max(1, Math.floor(runW / 85)) : 1;
+    const txt = (runW / count) >= 22 ? ("G" + run.g) : String(run.g);
+    const tw = g.measureText(txt).width;
+    const col = GRADE_COLORS[run.g];
+    const fg = run.g <= 3 ? "#ffffff" : "#0b0e12";
+    g.globalAlpha = run.inPlan === false ? 0.55 : 1.0;
+
+    for (let k = 0; k < count; k++) {
+      const b = run.bars[Math.min(run.bars.length - 1, Math.floor(((k + 0.5) / count) * run.bars.length))];
+      const barH = b.pyBot - b.pyTop;
+      const needsPill = barH < 13;
+      const pillW = tw + 6;
+      const halfW = (needsPill ? pillW : (tw + 2)) * 0.5;
+      const cx = Math.max(L + halfW + 1, Math.min(cw - R - halfW - 1, xOf(b.idx)));
+      if (cx - halfW < lastLabelRight + 2) continue;
+      const cy = Math.max(T + 7, Math.min(ch - B - 7, 0.5 * (b.pyTop + b.pyBot)));
+      if (needsPill) {
+        g.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
+        g.strokeStyle = "rgba(11, 14, 18, 0.85)";
+        g.lineWidth = 1;
+        g.fillRect(cx - pillW / 2, cy - 6, pillW, 12);
+        g.strokeRect(cx - pillW / 2, cy - 6, pillW, 12);
+      }
+      g.fillStyle = fg;
+      g.fillText(txt, cx, cy + 0.5);
+      lastLabelRight = cx + halfW;
+    }
+  }
+  g.restore();
+}
+
 function drawSliceChart(hoverIdx) {
   const c = document.getElementById("slice-canvas");
   const wrap = document.getElementById("slice-wrap");
@@ -9968,6 +10040,7 @@ function drawSliceChart(hoverIdx) {
 
   g.fillStyle = "#0f1318"; g.fillRect(0, 0, c.width, c.height);
 
+  const goldBars = [];
   let yOf;
   if (depthMode) {
     let minD = 0, maxD = 2.0;
@@ -10038,8 +10111,11 @@ function drawSliceChart(hoverIdx) {
         const col = GRADE_COLORS[s.g];
         const topD = Math.max(0, s.ch - s.st);
         const botD = Math.max(topD, s.ch - (s.st - s.thk));
+        const pyTop = yOf(topD);
+        const rectH = Math.max(2, yOf(botD) - pyTop);
         g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`;
-        g.fillRect(xOf(idx) - barW / 2, yOf(topD), barW, Math.max(2, yOf(botD) - yOf(topD)));
+        g.fillRect(xOf(idx) - barW / 2, pyTop, barW, rectH);
+        goldBars.push({ idx, g: s.g, pyTop, pyBot: pyTop + rectH, inPlan: s.inPlan !== false });
       }
       if (s.wd > 0.05) {
         g.fillStyle = "rgba(18, 92, 235, 0.65)";
@@ -10141,13 +10217,16 @@ function drawSliceChart(hoverIdx) {
 
     // Gold seam vertical bars
     sliceSamples.forEach((s, idx) => {
-      if (s.g > 0 && s.thk > 0.02) {
+      if (s.g > 0 && s.remThk > 0.005) {
         const col = GRADE_COLORS[s.g];
         const topY = Math.min(s.ch, s.st);
         const botY = s.st - s.thk;
         if (topY > botY) {
+          const pyTop = yOf(topY);
+          const rectH = Math.max(2, yOf(botY) - pyTop);
           g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`;
-          g.fillRect(xOf(idx) - barW / 2, yOf(topY), barW, Math.max(2, yOf(botY) - yOf(topY)));
+          g.fillRect(xOf(idx) - barW / 2, pyTop, barW, rectH);
+          goldBars.push({ idx, g: s.g, pyTop, pyBot: pyTop + rectH, inPlan: s.inPlan !== false });
         }
       }
       if (s.wd > 0.05) {
@@ -10197,6 +10276,8 @@ function drawSliceChart(hoverIdx) {
       g.setLineDash([]);
     }
   }
+
+  drawSliceGoldGradeLabels(g, goldBars, xOf, barW, L, R, T, B, c.width, c.height);
 
   // Waypoint markers P1, P2, ... (for multi-waypoint road previews)
   if (sliceWaypoints && sliceWaypoints.length > 0 && totalDist > 1e-6) {

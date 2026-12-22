@@ -4542,14 +4542,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div class="soil-edit-row" style="grid-template-columns:82px 1fr">
                 <span style="color:var(--muted)">Pit Layout</span>
                 <select id="wp-pit-layout" onchange="updateWashPlantAddPreview()">
-                  <option value="split" selected>Two Separate Side Pools (L &amp; R)</option>
-                  <option value="single">Connected U-Pool (Sides + Rear)</option>
+                  <option value="split" selected>Two Separate Front Runoff Pools (L &amp; R)</option>
+                  <option value="single">Single Front Runoff Pool</option>
                 </select>
               </div>
               <div class="move-grid" style="grid-template-columns:repeat(3,1fr)">
                 <label class="move-dim"><span>Depth m</span><input type="number" id="wp-pit-depth" min="1.2" max="4.5" step="0.25" value="2.0" oninput="updateWashPlantAddPreview()" /></label>
-                <label class="move-dim"><span>Side W m</span><input type="number" id="wp-pit-width" min="3" max="20" step="0.5" value="5.5" oninput="updateWashPlantAddPreview()" /></label>
-                <label class="move-dim"><span>Length m</span><input type="number" id="wp-pit-length" min="3" max="20" step="0.5" value="10.5" oninput="updateWashPlantAddPreview()" /></label>
+                <label class="move-dim"><span>Width m</span><input type="number" id="wp-pit-width" min="3" max="24" step="0.5" value="12.0" oninput="updateWashPlantAddPreview()" /></label>
+                <label class="move-dim"><span>Front L m</span><input type="number" id="wp-pit-length" min="3" max="20" step="0.5" value="6.0" oninput="updateWashPlantAddPreview()" /></label>
               </div>
               <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text);cursor:pointer">
                 <input type="checkbox" id="wp-drain-pipes" onchange="updateWashPlantAddPreview()" />
@@ -5811,7 +5811,7 @@ function drawOrientedFootprint(obj, opts) {
     ctx.lineWidth = opts.selected ? 2.8 : 2.4;
     if (isWpDeployed) {
       const depW = isWpTw2x ? Math.max(wPx, (4.2 + 7.4 * wpProg) * pxPerM) : wPx;
-      const fwdY = (5.75 + 0.85 * wpProg) * pxPerM;
+      const fwdY = (isWpTw2x ? (8.5 + 3.5 * wpProg) : (5.75 + 0.85 * wpProg)) * pxPerM;
       const rearY = -(5.75 + 8.05 * wpProg) * pxPerM;
       ctx.strokeRect(-depW / 2 - 3, rearY - 3, depW + 6, (fwdY - rearY) + 6);
     } else {
@@ -5820,13 +5820,13 @@ function drawOrientedFootprint(obj, opts) {
     ctx.restore();
   }
 
-  // Deployed Wash Plant extensions (hopper apron at +y, TW2X L/R side-mounted sluice boxes, rear tailings conveyor at -y)
+  // Deployed Wash Plant extensions (hopper/stairs apron at +y, TW2X L/R side-mounted sluice boxes, rear tailings conveyor at -y)
   if (isWpDeployed) {
-    const hopperExt = 0.85 * wpProg * pxPerM;
+    const hopperExt = (isWpTw2x ? (2.75 + 3.5 * wpProg) : (0.85 * wpProg)) * pxPerM;
     const hopperW = Math.max(wPx * 0.78, 3.4 * pxPerM);
     const sideReach = 3.7 * wpProg * pxPerM;
     const sluiceBoxLen = 3.4 * pxPerM;
-    const sluicePositions = [-3.0 * pxPerM, 1.5 * pxPerM]; // rear & front sluice box centers along trommel
+    const sluicePositions = [-2.8 * pxPerM, 1.7 * pxPerM]; // rear & front sluice box centers along trommel
     const chuteW = Math.max(wPx * 0.56, 2.4 * pxPerM);
     const chuteLen = (8.0 * wpProg) * pxPerM;
     const chuteBotY = -lPx / 2 - chuteLen;
@@ -6603,8 +6603,8 @@ function drawOverlay() {
         waterPit: Boolean(qp.water_pit),
         pitLayout: qp.pit_layout || "split",
         pitDepthM: qp.pit_depth_m ?? 2.0,
-        pitWidthM: qp.pit_width_m ?? 5.5,
-        pitLengthM: qp.pit_length_m ?? 10.5,
+        pitWidthM: qp.pit_width_m ?? 12.0,
+        pitLengthM: qp.pit_length_m ?? 6.0,
         drainPipes: Boolean(qp.drain_pipes),
         drainMaterial: qp.drain_pipe_material || "concrete",
         drainDirection: qp.drain_direction || "both",
@@ -7231,7 +7231,9 @@ function pointInWashPlant(gx, gz, wp, padGrid) {
   const c = Math.cos(h), s = Math.sin(h);
   const lx = dx * c - dz * s;
   const ly = dx * s + dz * c;
-  if (Math.abs(lx) <= (1.7 / CELL) + padGrid && ly >= 5.5 / CELL && ly <= ((5.75 + 0.85 * p) / CELL) + padGrid) return true;
+  const isTw2xPt = isTw2xWashPlant("wash_plant", wp.kind);
+  const fwdExtM = isTw2xPt ? (8.5 + 3.5 * p) : (5.75 + 0.85 * p);
+  if (Math.abs(lx) <= (1.7 / CELL) + padGrid && ly >= 5.5 / CELL && ly <= (fwdExtM / CELL) + padGrid) return true;
   if (Math.abs(lx) <= ((2.1 + 1.1 * p) / CELL) + padGrid && ly >= -((5.75 + 6.0 * p) / CELL) - padGrid && ly <= -(5.5 / CELL) + padGrid) return true;
   if (Math.abs(lx) <= (1.4 / CELL) + padGrid && ly >= -((5.75 + 8.3 * p) / CELL) - padGrid && ly <= -((5.75 + 6.0 * p) / CELL) + padGrid) return true;
   return false;
@@ -7537,7 +7539,7 @@ function getEntityRotateHandleScreen(obj) {
   let fwdM = (obj.length_m || 2.0) * 0.5;
   if (obj.move_type === "wash_plant") {
     const p = getWashPlantDeployProgress(obj);
-    fwdM = 5.75 + 0.85 * p;
+    fwdM = isTw2xWashPlant("wash_plant", obj.kind) ? (8.5 + 3.5 * p) : (5.75 + 0.85 * p);
   }
   const [fx, fz] = worldToGrid(obj.x + Math.sin(ang) * fwdM, obj.z + Math.cos(ang) * fwdM);
   const [mx, my] = gridToScreen(fx, fz);
@@ -8371,8 +8373,8 @@ function onWpTargetSelectChange() {
     const dirEl = document.getElementById("wp-drain-dir");
     if (nextStyle === "tw2x") {
       if (layoutEl) layoutEl.value = "split";
-      if (wEl) wEl.value = "5.5";
-      if (lEl) lEl.value = "10.5";
+      if (wEl) wEl.value = "12.0";
+      if (lEl) lEl.value = "6.0";
       if (dirEl) dirEl.value = "both";
     } else {
       if (layoutEl) layoutEl.value = "single";
@@ -8497,8 +8499,8 @@ function getWpAddConfig() {
     waterPit: Boolean(document.getElementById("wp-water-pit")?.checked),
     pitLayout: (document.getElementById("wp-pit-layout")?.value || "split").toLowerCase(),
     pitDepthM: num("wp-pit-depth", 2.0, 1.2, 4.5),
-    pitWidthM: num("wp-pit-width", 5.5, 3.0, 20.0),
-    pitLengthM: num("wp-pit-length", 10.5, 3.0, 20.0),
+    pitWidthM: num("wp-pit-width", 12.0, 3.0, 24.0),
+    pitLengthM: num("wp-pit-length", 6.0, 3.0, 20.0),
     drainPipes: Boolean(document.getElementById("wp-drain-pipes")?.checked),
     drainMaterial: (document.getElementById("wp-drain-material")?.value || "concrete").toLowerCase(),
     drainDirection: (document.getElementById("wp-drain-dir")?.value || "both").toLowerCase(),
@@ -8534,29 +8536,36 @@ function computeWpPitsSpec(useDeployed, entityType, extra) {
       { name: "center", label: "CATCH PIT", x0: -0.5 * rawW, x1: 0.5 * rawW, y0: pitY0, y1: pitY1, wallL: pitWall, wallR: pitWall, wallB: pitWall, wallF: pitWallF },
     ];
   }
-  // TW2X: central chassis spine [-2.25, +2.25] stays 100% supported; side sluice pits sit outside ±2.60 m.
-  const innerX = 2.60;
-  const rawW = Math.max(3, Math.min(20, extra.pitWidthM ?? 5.5));
-  const sideW = useDeployed ? Math.max(4.2, rawW) : Math.max(3.5, rawW);
-  const outerX = innerX + sideW;
-  const rawLen = Math.max(3, Math.min(20, extra.pitLengthM ?? 10.5));
-  const effLen = useDeployed ? Math.max(10.0, rawLen) : Math.max(6.0, rawLen);
-  const plyC = -0.8;
-  const pitY1 = plyC + 0.5 * effLen;
-  const pitY0 = plyC - 0.5 * effLen;
-  if (pitLayout === "split") {
-    return [
-      { name: "left", label: "L SLUICE PIT", x0: -outerX, x1: -innerX, y0: pitY0, y1: pitY1, wallL: pitWall, wallR: wallIn, wallB: pitWall, wallF: pitWall },
-      { name: "right", label: "R SLUICE PIT", x0: innerX, x1: outerX, y0: pitY0, y1: pitY1, wallL: wallIn, wallR: pitWall, wallB: pitWall, wallF: pitWall },
+  // TW2X: zero side ditches — entire left & right sides stay flat from ply = -7.70 m (pole idx 54) through +16.0 m.
+  // Front runoff pool(s) feature a 45° vertical ramp and 45° horizontal corner flares toward the sluice tips.
+  const effW = Math.max(3.0, Math.min(24.0, extra.pitWidthM ?? 12.0));
+  const halfW = pitLayout === "split" ? Math.max(3.5, 0.5 * effW) : (0.5 * effW);
+  const run45Nom = Math.max(1.0, Math.min(2.5, extra.pitDepthM ?? 2.0));
+  const frontY1 = -7.70 - run45Nom;
+  const frontWallF = run45Nom;
+  const frontLen = Math.max(3.0, Math.min(20, extra.pitLengthM ?? 6.0));
+  const frontY0 = frontY1 - frontLen;
+  const flareMeta = { flare45: true, flareLipBaseY: -7.70, flareLipCapY: -4.50, flareXFlat: 3.20 };
+  const rawPits = (pitLayout === "split")
+    ? [
+      { name: "left_front", label: "L RUNOFF", x0: -halfW, x1: -1.0, y0: frontY0, y1: frontY1, wallL: pitWall, wallR: wallIn, wallB: pitWall, wallF: frontWallF, ...flareMeta },
+      { name: "right_front", label: "R RUNOFF", x0: 1.0, x1: halfW, y0: frontY0, y1: frontY1, wallL: wallIn, wallR: pitWall, wallB: pitWall, wallF: frontWallF, ...flareMeta },
+    ]
+    : [
+      { name: "front", label: "FRONT RUNOFF", x0: -halfW, x1: halfW, y0: frontY0, y1: frontY1, wallL: pitWall, wallR: pitWall, wallB: pitWall, wallF: frontWallF, ...flareMeta },
     ];
-  }
-  const rearY1 = -8.0;
-  const rearY0 = Math.min(-12.5, pitY0 - 4.0);
-  return [
-    { name: "left", label: "L SLUICE PIT", x0: -outerX, x1: -innerX, y0: rearY0, y1: pitY1, wallL: pitWall, wallR: wallIn, wallB: pitWall, wallF: pitWall },
-    { name: "right", label: "R SLUICE PIT", x0: innerX, x1: outerX, y0: rearY0, y1: pitY1, wallL: wallIn, wallR: pitWall, wallB: pitWall, wallF: pitWall },
-    { name: "rear", label: "REAR LINK", x0: -outerX, x1: outerX, y0: rearY0, y1: rearY1, wallL: pitWall, wallR: pitWall, wallB: pitWall, wallF: pitWall },
-  ];
+  return rawPits.map(p => {
+    const poolW = p.x1 - p.x0, poolL = p.y1 - p.y0;
+    const maxR = Math.max(0.9, 0.44 * Math.min(poolW, poolL));
+    const rInner = Math.min(0.85, 0.45 * maxR);
+    return {
+      ...p,
+      sumpCx: 0.5 * (p.x0 + p.x1),
+      sumpCy: 0.5 * (p.y0 + p.y1),
+      sumpRInner: rInner,
+      sumpPaintR: Math.min(1.05, rInner + 0.20),
+    };
+  });
 }
 
 function computeWpPadBox(x, z, yaw, useDeployed, padFront, padRear, padLeft, padRight, entityType = "wash_plant", extra = null) {
@@ -8564,7 +8573,7 @@ function computeWpPadBox(x, z, yaw, useDeployed, padFront, padRear, padLeft, pad
   const isTw2x = isTw2xWashPlant(entityType, extra?.plantKind);
   const baseL = isTr ? 1.4 : (useDeployed ? 3.2 : 2.1);
   const baseR = isTr ? 1.4 : (useDeployed ? 3.2 : 2.1);
-  const baseF = isTr ? 4.75 : (useDeployed ? 6.6 : 5.75);
+  const baseF = isTr ? 4.75 : (isTw2x ? (useDeployed ? 16.0 : 11.5) : (useDeployed ? 6.6 : 5.75));
   const baseB = isTr ? 4.75 : (useDeployed ? 14.05 : 5.75);
   let effBaseL = baseL;
   let effBaseR = baseR;
@@ -8635,15 +8644,39 @@ function computeWpFeatures(x, z, yaw, cfg, padYOverride = null) {
   let bayBox = null;
   let dumpApronPt = null;
   if (cfg.hopperGroundLevel) {
-    const bayHw = (isTw2x && cfg.waterPit) ? 2.35 : (baseL + 0.8);
-    const bayF = isTr ? 4.5 : (useDep ? 5.9 : 5.5);
+    const bayHw = baseL + 0.8;
+    const bayF = isTr ? 4.5 : (isTw2x ? (useDep ? 10.0 : 7.5) : (useDep ? 5.9 : 5.5));
     const bayB = -(baseB + 0.5);
     bayBox = rectToBox(-bayHw, bayHw, bayB, bayF);
     dumpApronPt = toWorld(0, bayF + 1.4);
   }
 
   const pitsSpec = computeWpPitsSpec(useDep, cfg.entityType, cfg);
-  const pits = pitsSpec.map(p => ({ ...p, box: rectToBox(p.x0, p.x1, p.y0, p.y1) }));
+  const pits = pitsSpec.map(p => {
+    const poolW = p.x1 - p.x0, poolL = p.y1 - p.y0;
+    const maxR = Math.max(0.9, 0.44 * Math.min(poolW, poolL));
+    const rInner = p.sumpRInner ?? Math.min(0.85, 0.45 * maxR);
+    const sumpCx = p.sumpCx ?? (0.5 * (p.x0 + p.x1));
+    const sumpCy = p.sumpCy ?? (0.5 * (p.y0 + p.y1));
+    const sumpPaintR = p.sumpPaintR ?? Math.min(1.05, rInner + 0.20);
+    let flarePoly = null;
+    if (p.flare45) {
+      const xs = [];
+      const steps = 8;
+      for (let si = 0; si <= steps; si++) xs.push(p.x0 + (p.x1 - p.x0) * (si / steps));
+      const lipAt = (px) => Math.min(p.flareLipCapY, p.flareLipBaseY + Math.max(0, Math.abs(px) - p.flareXFlat));
+      const polyLocal = [[p.x0, p.y0], [p.x1, p.y0]];
+      for (let si = steps; si >= 0; si--) polyLocal.push([xs[si], lipAt(xs[si])]);
+      flarePoly = polyLocal.map(([lx, ly]) => toWorld(lx, ly));
+    }
+    return {
+      ...p,
+      box: rectToBox(p.x0, p.x1, p.y0, p.y1),
+      sumpCx, sumpCy, sumpRInner: rInner, sumpPaintR,
+      sumpWorld: toWorld(sumpCx, sumpCy),
+      flarePoly,
+    };
+  });
   const pitBox = pits.length ? pits[0].box : null;
   const localLakeY = cfg.waterPit ? (sampleLocalWaterLevel(x, z, 80, "median") ?? sampleLocalWaterLevel(x, z, 160, "median")) : null;
 
@@ -8697,26 +8730,25 @@ function computeWpFeatures(x, z, yaw, cfg, padYOverride = null) {
     const dir = cfg.drainDirection || "both";
     const pitLayout = cfg.pitLayout === "single" ? "single" : "split";
     if (isTw2x) {
-      const lp = pits[0], rp = pits[1];
-      const sideCy = -0.8;
-      const sideXMid = 0.5 * (Math.abs(lp.x0) + Math.abs(lp.x1));
+      const fp = pits[0], rp = pits[pits.length - 1];
+      const frontCy = 0.5 * (fp.y0 + fp.y1);
+      const frontXMid = 0.5 * (1.0 + Math.abs(rp.x1));
       if (dir === "left" || dir === "both") {
-        const inLx = lp.x0 + 0.6;
-        runSpecs.push({ direction: "left", pitName: "left", inLx, inLy: sideCy, dx: -1, dy: 0, padClear: (inLx - padBox.lxMin) + 0.8 + outfallBlend + 0.5 });
+        const inLx = fp.x0 + 0.6;
+        runSpecs.push({ direction: "left", pitName: "left", inLx, inLy: frontCy, dx: -1, dy: 0, padClear: (inLx - padBox.lxMin) + 0.8 + outfallBlend + 0.5 });
       }
       if (dir === "right" || dir === "both") {
         const inLx = rp.x1 - 0.6;
-        runSpecs.push({ direction: "right", pitName: "right", inLx, inLy: sideCy, dx: 1, dy: 0, padClear: (padBox.lxMax - inLx) + 0.8 + outfallBlend + 0.5 });
+        runSpecs.push({ direction: "right", pitName: "right", inLx, inLy: frontCy, dx: 1, dy: 0, padClear: (padBox.lxMax - inLx) + 0.8 + outfallBlend + 0.5 });
       }
       if (dir === "rear") {
         if (pitLayout === "split") {
-          const inLy = lp.y0 + 0.6;
-          runSpecs.push({ direction: "rear", pitName: "left", inLx: -sideXMid, inLy, dx: 0, dy: -1, padClear: (inLy - padBox.lyMin) + 0.8 + outfallBlend + 0.5 });
-          runSpecs.push({ direction: "rear", pitName: "right", inLx: sideXMid, inLy, dx: 0, dy: -1, padClear: (inLy - padBox.lyMin) + 0.8 + outfallBlend + 0.5 });
+          const inLy = fp.y0 + 0.6;
+          runSpecs.push({ direction: "rear", pitName: "left", inLx: -frontXMid, inLy, dx: 0, dy: -1, padClear: (inLy - padBox.lyMin) + 0.8 + outfallBlend + 0.5 });
+          runSpecs.push({ direction: "rear", pitName: "right", inLx: frontXMid, inLy, dx: 0, dy: -1, padClear: (inLy - padBox.lyMin) + 0.8 + outfallBlend + 0.5 });
         } else {
-          const rearP = pits[2];
-          const inLy = rearP.y0 + 0.6;
-          runSpecs.push({ direction: "rear", pitName: "rear", inLx: 0, inLy, dx: 0, dy: -1, padClear: (inLy - padBox.lyMin) + 0.8 + outfallBlend + 0.5 });
+          const inLy = fp.y0 + 0.6;
+          runSpecs.push({ direction: "rear", pitName: "front", inLx: 0, inLy, dx: 0, dy: -1, padClear: (inLy - padBox.lyMin) + 0.8 + outfallBlend + 0.5 });
         }
       }
     } else if (pitLayout === "split" && pits.length === 2) {
@@ -8858,10 +8890,51 @@ function drawWpFeatureOverlays(feat, cfg, ghost) {
   }
   if (feat.pits?.length) {
     for (const p of feat.pits) {
-      const pc = drawBox(p.box, "rgba(0, 114, 178, 0.34)", "#56b4e9", [], 1.8);
+      let labelPt;
+      if (p.flarePoly && p.flarePoly.length >= 3) {
+        const pts = p.flarePoly.map(([wx, wz]) => {
+          const [gx, gz] = worldToGrid(wx, wz);
+          return gridToScreen(gx, gz);
+        });
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(0, 114, 178, 0.34)";
+        ctx.fill();
+        ctx.strokeStyle = "#56b4e9";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        labelPt = pts[0];
+      } else {
+        const pc = drawBox(p.box, "rgba(0, 114, 178, 0.34)", "#56b4e9", [], 1.8);
+        labelPt = pc[0];
+      }
+      if (p.sumpWorld) {
+        const [sgx, sgz] = worldToGrid(p.sumpWorld[0], p.sumpWorld[1]);
+        const [ssx, ssy] = gridToScreen(sgx, sgz);
+        const pxPerM = zoom / CELL;
+        const rSumpPx = Math.max(3, (p.sumpRInner ?? 0.85) * pxPerM);
+        const rPaintPx = Math.max(5, (p.sumpPaintR ?? 1.05) * pxPerM);
+        ctx.beginPath();
+        ctx.arc(ssx, ssy, rSumpPx, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(0, 80, 150, 0.55)";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(ssx, ssy, rPaintPx, 0, Math.PI * 2);
+        ctx.strokeStyle = "#ff9f43";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (!ghost && zoom >= 2.0) {
+          ctx.font = "bold 8px sans-serif";
+          drawLabel("PUMP SUMP", ssx + rPaintPx + 3, ssy + 3, "#ff9f43");
+        }
+      }
       if (!ghost) {
         ctx.font = "bold 9px sans-serif";
-        drawLabel(p.label || "CATCH PIT", pc[0][0] + 4, pc[0][1] + 11, "#56b4e9");
+        drawLabel(p.label || "CATCH PIT", labelPt[0] + 4, labelPt[1] + 11, "#56b4e9");
       }
     }
   }
@@ -8915,7 +8988,7 @@ function getWpDraftRotateHandleScreen() {
   if (!wpDraft) return [0, 0];
   const cfg = getWpAddConfig();
   const yaw = wpDraft.yaw || 0;
-  const fwdM = cfg.entityType === "trommel" ? 4.75 : (cfg.deployed ? 6.6 : 5.75);
+  const fwdM = cfg.entityType === "trommel" ? 4.75 : (isTw2xWashPlant(cfg.entityType, cfg.plantKind) ? (cfg.deployed ? 12.0 : 8.5) : (cfg.deployed ? 6.6 : 5.75));
   const [fx, fz] = worldToGrid(wpDraft.x + Math.sin(yaw) * fwdM, wpDraft.z + Math.cos(yaw) * fwdM);
   const [mx, my] = gridToScreen(fx, fz);
   return [mx + Math.sin(yaw) * 24, my + Math.cos(yaw) * 24];
@@ -9223,13 +9296,14 @@ async function addWashPlantInSave() {
     if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (data.meta && data.blob_b64) await loadGridPayload(data.meta, data.blob_b64, true);
     syncCommitIndicators(data.commit_seq);
-    const padInfo = data.edited_cells ? `, ${data.edited_cells} cells (pad ${data.pad_height_m} m` + (data.pit_floor_m != null ? `, pit ${data.pit_floor_m} m` : "") + `)` : "";
+    const padInfo = data.edited_cells ? `, ${data.edited_cells} cells (pad ${data.pad_height_m} m` + (data.pit_floor_m != null ? `, pit ${data.pit_floor_m} m` : "") + (data.sump_floor_m != null ? `, sump ${data.sump_floor_m} m` : "") + `)` : "";
+    const markInfo = data.added_marking_count ? `, +${data.added_marking_count} spray ring mark(s)` : "";
     const dryInfo = data.drained_water_cells ? `, dried ${data.drained_water_cells} water cell(s)` : "";
     const pipeInfo = data.added_pipe_count ? `, +${data.added_pipe_count} buried ${payload.drain_pipe_material} pipe(s)` : "";
     const skipInfo = (data.skipped_drains && data.skipped_drains.length) ? ` · ${data.skipped_drains.length} drain(s) skipped (${data.skipped_drains[0].reason})` : "";
     const verbDone = isReloc ? "Moved & deployed" : "Added";
     const lblDone = payload.entity_type === "trommel" ? "Mobile Trommel" : "Wash Plant";
-    const msg = `Backup OK · ${verbDone} ${lblDone} #${(data.wash_plant_idx ?? 0) + 1}${padInfo}${dryInfo}${pipeInfo}${skipInfo}${commitTag(data.commit_seq)}`;
+    const msg = `Backup OK · ${verbDone} ${lblDone} #${(data.wash_plant_idx ?? 0) + 1}${padInfo}${markInfo}${dryInfo}${pipeInfo}${skipInfo}${commitTag(data.commit_seq)}`;
     if (statusEl) { statusEl.style.color = "var(--ok)"; statusEl.textContent = `✓ ${msg}`; }
     showSaveBanner("done", msg);
   } catch (err) {
@@ -14902,8 +14976,8 @@ def run_server(
                 "water_pit": bool(payload.get("water_pit", False)),
                 "pit_layout": str(payload.get("pit_layout") or "split"),
                 "pit_depth_m": float(payload["pit_depth_m"]) if payload.get("pit_depth_m") is not None else 2.0,
-                "pit_width_m": float(payload["pit_width_m"]) if payload.get("pit_width_m") is not None else 5.5,
-                "pit_length_m": float(payload["pit_length_m"]) if payload.get("pit_length_m") is not None else 10.5,
+                "pit_width_m": float(payload["pit_width_m"]) if payload.get("pit_width_m") is not None else 12.0,
+                "pit_length_m": float(payload["pit_length_m"]) if payload.get("pit_length_m") is not None else 6.0,
                 "drain_pipes": bool(payload.get("drain_pipes", False)),
                 "drain_pipe_material": str(payload.get("drain_pipe_material") or "concrete"),
                 "drain_direction": str(payload.get("drain_direction") or "both"),

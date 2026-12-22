@@ -7990,8 +7990,8 @@ def _wash_plant_layout(
     water_pit: bool = False,
     pit_layout: str = "split",
     pit_depth_m: float = 2.0,
-    pit_width_m: float = 5.5,
-    pit_length_m: float = 10.5,
+    pit_width_m: float = 12.0,
+    pit_length_m: float = 6.0,
     drain_pipes: bool = False,
     drain_pipe_material: str = "concrete",
     drain_direction: str = "both",
@@ -8004,6 +8004,10 @@ def _wash_plant_layout(
     is_tw2x = (entity_type != "trommel") and (str(plant_kind or "tw2x").strip().lower() == "tw2x")
     if entity_type == "trommel":
         base_left, base_right, base_front, base_rear = 1.4, 1.4, 4.75, 4.75
+    elif is_tw2x and use_deployed:
+        base_left, base_right, base_front, base_rear = 3.2, 3.2, 16.0, 14.05
+    elif is_tw2x:
+        base_left, base_right, base_front, base_rear = 2.1, 2.1, 11.5, 5.75
     elif use_deployed:
         base_left, base_right, base_front, base_rear = 3.2, 3.2, 6.6, 14.05
     else:
@@ -8023,12 +8027,11 @@ def _wash_plant_layout(
 
     bay = None
     if hopper_ground_level:
-        if is_tw2x and water_pit:
-            bay_hw = 2.35
-        else:
-            bay_hw = base_left + 0.8
+        bay_hw = base_left + 0.8
         if entity_type == "trommel":
             bay_f = 4.5
+        elif is_tw2x:
+            bay_f = 10.0 if use_deployed else 7.5
         elif use_deployed:
             bay_f = 5.9
         else:
@@ -8038,7 +8041,7 @@ def _wash_plant_layout(
             "x1": bay_hw,
             "y0": -(base_rear + 0.5),
             "y1": bay_f,
-            "wall_side": 1.8 if not (is_tw2x and water_pit) else 0.5,
+            "wall_side": 1.8,
             "wall_rear": 2.0,
             "wall_front": 1.0,
             "drop_m": float(hopper_drop_m),
@@ -8049,10 +8052,10 @@ def _wash_plant_layout(
         eff_pit_layout = "split"
 
     pits: list[dict] = []
-    side_pit_cy = -0.8
-    side_pit_x_mid = 0.0
-    side_pit_y0 = -6.05
-    rear_link_y0 = -12.5
+    front_pool_cy = -11.7
+    front_pool_x_mid = 3.9
+    front_pool_y0 = -14.7
+    tw2x_outer_x = 6.8
     if water_pit:
         pit_wall = 0.75
         wall_in = 0.35
@@ -8106,83 +8109,66 @@ def _wash_plant_layout(
                 lx_max = max(lx_max, p["x1"] + p["wall_r"])
                 ly_min = min(ly_min, p["y0"] - p["wall_b"])
         else:
-            # TW2X: keep central chassis spine plx in [-2.25, +2.25] 100% supported across front & rear skids.
-            # Both left & right sluice runs fold out sideways and hang cleanly over open side catch pits.
-            inner_x = 2.60
-            side_w = max(4.2, float(pit_width_m)) if use_deployed else max(3.5, float(pit_width_m))
-            outer_x = inner_x + side_w
-            eff_len = max(10.0, float(pit_length_m)) if use_deployed else max(6.0, float(pit_length_m))
-            ply_c = -0.8
-            pit_y1 = ply_c + 0.5 * eff_len
-            pit_y0 = ply_c - 0.5 * eff_len
-            side_pit_cy = ply_c
-            side_pit_x_mid = 0.5 * (inner_x + outer_x)
-            side_pit_y0 = pit_y0
+            # TW2X: zero side ditches — entire left & right sides stay flat from ply = -7.70 m (pole idx 54) through +16.0 m.
+            # Front runoff pool(s) feature a 45° vertical ramp and 45° horizontal corner flares toward the sluice tips.
+            eff_w = max(3.0, min(24.0, float(pit_width_m)))
+            half_w = max(3.5, 0.5 * eff_w) if eff_pit_layout == "split" else (0.5 * eff_w)
+            outer_x = half_w
+            tw2x_outer_x = outer_x
+            run_45_nom = max(1.0, min(2.5, float(pit_depth_m)))
+            front_y1 = -7.70 - run_45_nom
+            front_wall_f = run_45_nom
+            front_len = max(3.0, float(pit_length_m))
+            front_y0 = front_y1 - front_len
+            front_pool_y0 = front_y0
+            front_pool_cy = 0.5 * (front_y0 + front_y1)
+            front_pool_x_mid = 0.5 * (1.0 + outer_x)
+            flare_meta = {
+                "flare_45": True,
+                "flare_lip_base_y": -7.70,
+                "flare_lip_cap_y": -4.50,
+                "flare_x_flat": 3.20,
+            }
             if eff_pit_layout == "split":
                 pits.append({
-                    "name": "left",
+                    "name": "left_front",
                     "x0": -outer_x,
-                    "x1": -inner_x,
-                    "y0": pit_y0,
-                    "y1": pit_y1,
+                    "x1": -1.0,
+                    "y0": front_y0,
+                    "y1": front_y1,
                     "wall_l": pit_wall,
                     "wall_r": wall_in,
                     "wall_b": pit_wall,
-                    "wall_f": pit_wall,
+                    "wall_f": front_wall_f,
                     "depth_m": float(pit_depth_m),
+                    **flare_meta,
                 })
                 pits.append({
-                    "name": "right",
-                    "x0": inner_x,
+                    "name": "right_front",
+                    "x0": 1.0,
                     "x1": outer_x,
-                    "y0": pit_y0,
-                    "y1": pit_y1,
+                    "y0": front_y0,
+                    "y1": front_y1,
                     "wall_l": wall_in,
                     "wall_r": pit_wall,
                     "wall_b": pit_wall,
-                    "wall_f": pit_wall,
+                    "wall_f": front_wall_f,
                     "depth_m": float(pit_depth_m),
+                    **flare_meta,
                 })
             else:
-                # Connected U-pool: left & right side basins linked behind the rear skid (rear_y1=-8.0)
-                rear_y1 = -8.0
-                rear_y0 = min(-12.5, pit_y0 - 4.0)
-                rear_link_y0 = rear_y0
                 pits.append({
-                    "name": "left",
-                    "x0": -outer_x,
-                    "x1": -inner_x,
-                    "y0": rear_y0,
-                    "y1": pit_y1,
-                    "wall_l": pit_wall,
-                    "wall_r": wall_in,
-                    "wall_b": pit_wall,
-                    "wall_f": pit_wall,
-                    "depth_m": float(pit_depth_m),
-                })
-                pits.append({
-                    "name": "right",
-                    "x0": inner_x,
-                    "x1": outer_x,
-                    "y0": rear_y0,
-                    "y1": pit_y1,
-                    "wall_l": wall_in,
-                    "wall_r": pit_wall,
-                    "wall_b": pit_wall,
-                    "wall_f": pit_wall,
-                    "depth_m": float(pit_depth_m),
-                })
-                pits.append({
-                    "name": "rear",
+                    "name": "front",
                     "x0": -outer_x,
                     "x1": outer_x,
-                    "y0": rear_y0,
-                    "y1": rear_y1,
+                    "y0": front_y0,
+                    "y1": front_y1,
                     "wall_l": pit_wall,
                     "wall_r": pit_wall,
                     "wall_b": pit_wall,
-                    "wall_f": pit_wall,
+                    "wall_f": front_wall_f,
                     "depth_m": float(pit_depth_m),
+                    **flare_meta,
                 })
             eff_base_l = max(base_left, outer_x + pit_wall)
             eff_base_r = max(base_right, outer_x + pit_wall)
@@ -8191,6 +8177,21 @@ def _wash_plant_layout(
             for p in pits:
                 ly_min = min(ly_min, p["y0"] - p["wall_b"])
                 ly_max = max(ly_max, p["y1"] + p["wall_f"])
+
+        # Attach circular pump-hose sump metadata to every catch/runoff pool.
+        for p in pits:
+            pool_w = float(p["x1"] - p["x0"])
+            pool_l = float(p["y1"] - p["y0"])
+            max_r = max(0.9, 0.44 * min(pool_w, pool_l))
+            r_inner = min(0.85, 0.45 * max_r)
+            r_outer = min(2.05, max_r)
+            p["sump_cx"] = 0.5 * (float(p["x0"]) + float(p["x1"]))
+            p["sump_cy"] = 0.5 * (float(p["y0"]) + float(p["y1"]))
+            p["sump_r_inner"] = r_inner
+            p["sump_r_outer"] = r_outer
+            p["sump_paint_r"] = min(1.05, r_inner + 0.20)
+            p["sump_extra_m"] = 0.65
+            p["dish_extra_m"] = 0.15
 
     pit = pits[0] if pits else None
 
@@ -8223,21 +8224,20 @@ def _wash_plant_layout(
 
         run_specs: list[tuple[str, str, float, float, float, float, float, float]] = []
         if is_tw2x:
-            lp, rp = pits[0], pits[1]
             if drain_direction in ("left", "both"):
-                in_lx, in_ly = lp["x0"] + 0.6, side_pit_cy
+                in_lx, in_ly = -tw2x_outer_x + 0.6, front_pool_cy
                 run_specs.append(("left", "left", in_lx, in_ly, -1.0, 0.0, _norm_angle_rad(yaw - math.pi * 0.5), (in_lx - lx_min) + 0.8 + outfall_blend + 0.5))
             if drain_direction in ("right", "both"):
-                in_lx, in_ly = rp["x1"] - 0.6, side_pit_cy
+                in_lx, in_ly = tw2x_outer_x - 0.6, front_pool_cy
                 run_specs.append(("right", "right", in_lx, in_ly, 1.0, 0.0, _norm_angle_rad(yaw + math.pi * 0.5), (lx_max - in_lx) + 0.8 + outfall_blend + 0.5))
             if drain_direction == "rear":
                 if eff_pit_layout == "split":
-                    for p_name, x_in in (("left", -side_pit_x_mid), ("right", side_pit_x_mid)):
-                        in_ly = side_pit_y0 + 0.6
+                    for p_name, x_in in (("left", -front_pool_x_mid), ("right", front_pool_x_mid)):
+                        in_ly = front_pool_y0 + 0.6
                         run_specs.append(("rear", p_name, x_in, in_ly, 0.0, -1.0, _norm_angle_rad(yaw + math.pi), (in_ly - ly_min) + 0.8 + outfall_blend + 0.5))
                 else:
-                    in_ly = rear_link_y0 + 0.6
-                    run_specs.append(("rear", "rear", 0.0, in_ly, 0.0, -1.0, _norm_angle_rad(yaw + math.pi), (in_ly - ly_min) + 0.8 + outfall_blend + 0.5))
+                    in_ly = front_pool_y0 + 0.6
+                    run_specs.append(("rear", "front", 0.0, in_ly, 0.0, -1.0, _norm_angle_rad(yaw + math.pi), (in_ly - ly_min) + 0.8 + outfall_blend + 0.5))
         elif eff_pit_layout == "split" and len(pits) == 2:
             lp, rp = pits[0], pits[1]
             pit_cy = 0.5 * (lp["y0"] + lp["y1"])
@@ -8510,8 +8510,8 @@ def add_wash_plant_in_save(
     water_pit: bool = False,
     pit_layout: str = "split",
     pit_depth_m: float = 2.0,
-    pit_width_m: float = 5.5,
-    pit_length_m: float = 10.5,
+    pit_width_m: float = 12.0,
+    pit_length_m: float = 6.0,
     drain_pipes: bool = False,
     drain_pipe_material: str = "concrete",
     drain_direction: str = "both",
@@ -8551,8 +8551,8 @@ def add_wash_plant_in_save(
     if not math.isfinite(eff_pit_depth) or eff_pit_depth < 1.2 or eff_pit_depth > 4.5:
         raise ValueError(f"pit_depth_m must be between 1.2 and 4.5 m (got {pit_depth_m!r}).")
     eff_pit_width = float(pit_width_m)
-    if not math.isfinite(eff_pit_width) or eff_pit_width < 3.0 or eff_pit_width > 20.0:
-        raise ValueError(f"pit_width_m must be between 3.0 and 20.0 m (got {pit_width_m!r}).")
+    if not math.isfinite(eff_pit_width) or eff_pit_width < 3.0 or eff_pit_width > 24.0:
+        raise ValueError(f"pit_width_m must be between 3.0 and 24.0 m (got {pit_width_m!r}).")
     eff_pit_length = float(pit_length_m)
     if not math.isfinite(eff_pit_length) or eff_pit_length < 3.0 or eff_pit_length > 20.0:
         raise ValueError(f"pit_length_m must be between 3.0 and 20.0 m (got {pit_length_m!r}).")
@@ -8625,7 +8625,11 @@ def add_wash_plant_in_save(
     pad_y = 0.0
     plant_y = 0.0
     pit_y: float | None = None
+    sump_floor_y: float | None = None
     added_pipe_sids: list[int] = []
+    added_marking_count = 0
+    surface_local_fn = None
+    sump_specs: list[dict] = []
     feasible_runs: list[dict] = []
     skipped_drains: list[dict] = []
 
@@ -8742,30 +8746,91 @@ def add_wash_plant_in_save(
                 else:
                     pity_val = None
 
-                def _height_fn(lx: float, lz: float) -> float:
+                run_45_actual = max(1.0, min(2.5, th - pity_val)) if (pity_val is not None) else 1.5
+
+                def _pit_eff_bounds(p_obj: dict) -> tuple[float, float, float]:
+                    if p_obj.get("flare_45"):
+                        lip_base = float(p_obj["flare_lip_base_y"])
+                        return (lip_base - run_45_actual, run_45_actual, 0.5 * (float(p_obj["y0"]) + (lip_base - run_45_actual)))
+                    return (float(p_obj["y1"]), float(p_obj["wall_f"]), float(p_obj["sump_cy"]))
+
+                def _surface_local_fn(plx: float, ply: float) -> float:
                     h = th
-                    if bay_cfg is not None or pits_cfg:
-                        plx = lx * cell_m + off_lx
-                        ply = lz * cell_m + off_ly
-                        if bay_cfg is not None:
-                            s_bay = (
-                                _smoothstep_1d_rect(plx, bay_cfg["x0"], bay_cfg["x1"], bay_cfg["wall_side"], bay_cfg["wall_side"])
-                                * _smoothstep_1d_rect(ply, bay_cfg["y0"], bay_cfg["y1"], bay_cfg["wall_rear"], bay_cfg["wall_front"])
-                            )
-                            h -= bay_cfg["drop_m"] * s_bay
-                        if pits_cfg and pity_val is not None:
-                            s_pit = 0.0
-                            for p_obj in pits_cfg:
-                                sp_val = (
-                                    _smoothstep_1d_rect(plx, p_obj["x0"], p_obj["x1"], p_obj["wall_l"], p_obj["wall_r"])
-                                    * _smoothstep_1d_rect(ply, p_obj["y0"], p_obj["y1"], p_obj["wall_b"], p_obj["wall_f"])
+                    if bay_cfg is not None:
+                        s_bay = (
+                            _smoothstep_1d_rect(plx, bay_cfg["x0"], bay_cfg["x1"], bay_cfg["wall_side"], bay_cfg["wall_side"])
+                            * _smoothstep_1d_rect(ply, bay_cfg["y0"], bay_cfg["y1"], bay_cfg["wall_rear"], bay_cfg["wall_front"])
+                        )
+                        h -= bay_cfg["drop_m"] * s_bay
+                    if pits_cfg and pity_val is not None:
+                        h_base = h
+                        h_min = h_base
+                        for p_obj in pits_cfg:
+                            if p_obj.get("flare_45"):
+                                lip_y = min(
+                                    float(p_obj["flare_lip_cap_y"]),
+                                    float(p_obj["flare_lip_base_y"]) + max(0.0, abs(plx) - float(p_obj["flare_x_flat"])),
                                 )
-                                if sp_val > s_pit:
-                                    s_pit = sp_val
-                            h = h + (pity_val - h) * s_pit
+                                eff_y1 = lip_y - run_45_actual
+                                eff_wall_f = run_45_actual
+                                eff_sump_cy = 0.5 * (float(p_obj["y0"]) + (float(p_obj["flare_lip_base_y"]) - run_45_actual))
+                            else:
+                                eff_y1 = float(p_obj["y1"])
+                                eff_wall_f = float(p_obj["wall_f"])
+                                eff_sump_cy = float(p_obj["sump_cy"])
+                            sp_val = (
+                                _smoothstep_1d_rect(plx, p_obj["x0"], p_obj["x1"], p_obj["wall_l"], p_obj["wall_r"])
+                                * _smoothstep_1d_rect(ply, p_obj["y0"], eff_y1, p_obj["wall_b"], eff_wall_f)
+                            )
+                            if sp_val > 0.0:
+                                d_sump = math.hypot(plx - float(p_obj["sump_cx"]), ply - eff_sump_cy)
+                                r_pool = max(1.0, math.hypot(0.5 * float(p_obj["x1"] - p_obj["x0"]), 0.5 * max(0.5, eff_y1 - float(p_obj["y0"]))))
+                                dish_t = max(0.0, min(1.0, 1.0 - d_sump / r_pool))
+                                r_in = float(p_obj["sump_r_inner"])
+                                r_out = float(p_obj["sump_r_outer"])
+                                if d_sump <= r_in:
+                                    s_sump = 1.0
+                                elif d_sump >= r_out:
+                                    s_sump = 0.0
+                                else:
+                                    u = (r_out - d_sump) / max(1e-6, r_out - r_in)
+                                    s_sump = u * u * (3.0 - 2.0 * u)
+                                h_pool = pity_val - float(p_obj["dish_extra_m"]) * dish_t - float(p_obj["sump_extra_m"]) * s_sump
+                                h_cand = h_base + (h_pool - h_base) * sp_val
+                                if h_cand < h_min:
+                                    h_min = h_cand
+                        h = h_min
                     return h
 
-                return _height_fn, {"target_height": th, "plant_y": py_val, "pit_y": pity_val}
+                def _height_fn(lx: float, lz: float) -> float:
+                    if bay_cfg is None and not pits_cfg:
+                        return th
+                    return _surface_local_fn(lx * cell_m + off_lx, lz * cell_m + off_ly)
+
+                sump_meta = []
+                if pits_cfg and pity_val is not None:
+                    for p_obj in pits_cfg:
+                        eff_y1_m, _, eff_scy = _pit_eff_bounds(p_obj)
+                        top_y = float(p_obj["flare_lip_cap_y"]) if p_obj.get("flare_45") else (float(p_obj["y1"]) + float(p_obj["wall_f"]))
+                        sump_meta.append({
+                            "x0": float(p_obj["x0"]),
+                            "x1": float(p_obj["x1"]),
+                            "y0": float(p_obj["y0"]),
+                            "top_y": top_y,
+                            "eff_y1": eff_y1_m,
+                            "cx": float(p_obj["sump_cx"]),
+                            "cy": eff_scy,
+                            "paint_r": float(p_obj["sump_paint_r"]),
+                            "sump_floor_y": pity_val - float(p_obj["dish_extra_m"]) - float(p_obj["sump_extra_m"]),
+                        })
+
+                return _height_fn, {
+                    "target_height": th,
+                    "plant_y": py_val,
+                    "pit_y": pity_val,
+                    "surface_local_fn": _surface_local_fn,
+                    "sump_meta": sump_meta,
+                }
 
             core = _apply_graded_soil_edit(
                 source_save=source_save,
@@ -8791,6 +8856,10 @@ def add_wash_plant_in_save(
                 pad_y = float(core["grade_meta"]["target_height"])
                 plant_y = float(core["grade_meta"]["plant_y"])
                 pit_y = core["grade_meta"]["pit_y"]
+                surface_local_fn = core["grade_meta"].get("surface_local_fn")
+                sump_specs = core["grade_meta"].get("sump_meta") or []
+                if sump_specs:
+                    sump_floor_y = min(float(sm["sump_floor_y"]) for sm in sump_specs)
             else:
                 shutil.copyfile(source_save, staging_tmp)
                 pad_y = float(target_height_m) if eff_mode == "custom" else float(terrain_ctx["heights"][0])
@@ -9100,6 +9169,87 @@ def add_wash_plant_in_save(
                     _reconcile_pipe_joints(pieces, set(added_pipe_sids), auto_connect=True)
                 encoded_dirty["site_props"] = mp_encode("site_props") + mp_encode(sp)
 
+            if fix_ground and water_pit and pits_cfg and pit_y is not None and surface_local_fn is not None and sump_specs and "world_tools" in w_meta_idx["spans"]:
+                raw_wt = gw.read_section_raw(wf, w_man, w_meta_idx, "world_tools", verify_hash=True)
+                _, wt_pos = mp_decode(raw_wt, 0)
+                wt, _ = mp_decode(raw_wt, wt_pos)
+                if isinstance(wt, dict):
+                    cy_w, sy_w = math.cos(pyaw), math.sin(pyaw)
+
+                    def _wt_to_world(plx_v: float, ply_v: float) -> tuple[float, float]:
+                        return (px + plx_v * cy_w + ply_v * sy_w, pz - plx_v * sy_w + ply_v * cy_w)
+
+                    def _wt_to_local(wx_v: float, wz_v: float) -> tuple[float, float]:
+                        dx_v, dz_v = wx_v - px, wz_v - pz
+                        return (dx_v * cy_w - dz_v * sy_w, dx_v * sy_w + dz_v * cy_w)
+
+                    existing_marks = wt.get("markings")
+                    if not isinstance(existing_marks, list):
+                        existing_marks = []
+                    # Remove only stale spray marks sitting inside the newly carved pool footprints.
+                    kept_marks = []
+                    max_mark_sid = 0
+                    for mk in existing_marks:
+                        if isinstance(mk, dict):
+                            try:
+                                max_mark_sid = max(max_mark_sid, int(mk.get("stable_id") or 0))
+                            except (TypeError, ValueError):
+                                pass
+                            mpos = mk.get("position")
+                            if isinstance(mpos, (list, tuple)) and len(mpos) >= 3:
+                                mplx, mply = _wt_to_local(float(mpos[0]), float(mpos[2]))
+                                in_pool = any(
+                                    (sm["x0"] - 0.5) <= mplx <= (sm["x1"] + 0.5)
+                                    and (sm["y0"] - 0.5) <= mply <= (sm["top_y"] + 0.5)
+                                    for sm in sump_specs
+                                )
+                                if in_pool:
+                                    continue
+                        kept_marks.append(mk)
+
+                    next_sid = max(int(wt.get("next_stable_id") or 1), max_mark_sid + 1)
+                    n_ring = 28
+                    eps = 0.15
+                    for sm in sump_specs:
+                        paint_r = float(sm["paint_r"])
+                        scx, scy = float(sm["cx"]), float(sm["cy"])
+                        for ki in range(n_ring):
+                            theta = (2.0 * math.pi * ki) / n_ring
+                            mplx = scx + paint_r * math.cos(theta)
+                            mply = scy + paint_r * math.sin(theta)
+                            wx, wz = _wt_to_world(mplx, mply)
+                            wy = float(surface_local_fn(mplx, mply))
+                            # Central-difference world-space unit surface normal
+                            lx_px, ly_px = _wt_to_local(wx + eps, wz)
+                            lx_mx, ly_mx = _wt_to_local(wx - eps, wz)
+                            lx_pz, ly_pz = _wt_to_local(wx, wz + eps)
+                            lx_mz, ly_mz = _wt_to_local(wx, wz - eps)
+                            dhdx = (float(surface_local_fn(lx_px, ly_px)) - float(surface_local_fn(lx_mx, ly_mx))) / (2.0 * eps)
+                            dhdz = (float(surface_local_fn(lx_pz, ly_pz)) - float(surface_local_fn(lx_mz, ly_mz))) / (2.0 * eps)
+                            nx_u, ny_u, nz_u = -dhdx, 1.0, -dhdz
+                            nlen = math.sqrt(nx_u * nx_u + ny_u * ny_u + nz_u * nz_u) or 1.0
+                            nx_u, ny_u, nz_u = nx_u / nlen, ny_u / nlen, nz_u / nlen
+                            kept_marks.append({
+                                "stable_id": next_sid,
+                                "position": [F32(wx), F32(wy), F32(wz)],
+                                "radius_m": F32(0.28),
+                                "angle": F32(theta + math.pi * 0.5),
+                                "size": F32(1.0),
+                                "surface_y": F32(wy),
+                                "surface_normal": [F32(nx_u), F32(ny_u), F32(nz_u)],
+                                "rock_surface": False,
+                                "rock_stable_id": None,
+                                "rock_local_position": [F32(0.0), F32(0.0), F32(0.0)],
+                                "rock_local_normal": [F32(0.0), F32(1.0), F32(0.0)],
+                            })
+                            next_sid += 1
+                            added_marking_count += 1
+
+                    wt["markings"] = kept_marks
+                    wt["next_stable_id"] = next_sid
+                    wt["revision"] = int(wt.get("revision") or 0) + 1
+                    encoded_dirty["world_tools"] = mp_encode("world_tools") + mp_encode(wt)
+
         new_seq, _ = _commit_dirty_sections(
             staging_tmp, staging_tmp, w_man, w_meta_idx, w_prev_seq,
             encoded_dirty, run_backup_fn=None, label=commit_label,
@@ -9124,6 +9274,8 @@ def add_wash_plant_in_save(
         "pad_height_m": round(pad_y, 3),
         "plant_y_m": round(plant_y, 3),
         "pit_floor_m": round(pit_y, 3) if pit_y is not None else None,
+        "sump_floor_m": round(sump_floor_y, 3) if sump_floor_y is not None else None,
+        "added_marking_count": added_marking_count,
         "pit_layout": eff_pit_layout,
         "local_lake_y_m": round(local_lake_y, 3) if local_lake_y is not None else None,
         "drained_water_cells": drained_water_cells,
